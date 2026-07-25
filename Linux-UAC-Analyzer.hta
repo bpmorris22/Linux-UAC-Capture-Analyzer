@@ -51,7 +51,9 @@
   .muted{color:#8b949e}
   .err{color:#f85149}
   .ok{color:#3fb950}
-  header{padding:8px 14px;background:#161b22;border-bottom:1px solid #30363d}
+  /* v1.11: header carries the same baseline zoom as #content so A+/A- scale it too (family fix
+     from vSphere-VM-Recovery). width:111.111% = 100/0.9, cancelling the zoom's horizontal shrink. */
+  header{padding:8px 14px;background:#161b22;border-bottom:1px solid #30363d;zoom:0.9;width:111.111%;box-sizing:border-box}
   header h1{display:inline-block;font-size:15px;margin:0;font-weight:600;vertical-align:middle}
   header h1 small{color:#8b949e;font-weight:400}
   .pill{display:inline-block;font-size:11px;color:#8b949e;border:1px solid #30363d;border-radius:20px;padding:2px 10px;margin-left:8px;vertical-align:middle}
@@ -523,7 +525,46 @@
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "1.10.3";
+var APP_VERSION = "1.11.0";
+/* v1.11.0 - render-path performance + one export bug.
+   METHOD NOTE, because it reversed the obvious conclusion: the 10.2 s "per-pid /proc deep-dive" in
+   parse_log_20260719_180019.txt is a COLD-CACHE number. Re-running the same capture warm puts that
+   step at 400-800 ms and the whole parse at ~6-7 s, and an alternating A/B of the old and new
+   builds shows no reliable parse-time difference at all. The parse pipeline is dominated by
+   filesystem + Defender first-touch I/O, not by anything in this file. So the changes below target
+   the RENDER path (work repeated on every redraw), which that log never measured:
+   - logonSrcPath memoizes per source TYPE. It ran once per RENDERED ROW, so a 10,000-row Logons
+     table did up to 10,000 filesystem probes per redraw - and a redraw happens on every filter
+     click. Now at most one probe per distinct source type per capture.
+   - the Security assessment is computed ONCE and cached instead of on every render of the tab: it
+     makes three full passes over TIMEL (up to 50,000 rows, one regex-testing every path) plus a
+     complete by-source-IP aggregation, and none of it depends on a render-time filter. Invalidated
+     by rescoreAll (scores), the Host-TZ toggle (formatted times) and geo enrichment (country/ASN
+     chips) - the only three inputs that can change the answer.
+   - firstFile / firstFolder use the singleton FSO rather than creating a COM object per call.
+   - implantHit precompiles its 60+ arg-boundary regexes once instead of rebuilding them on every
+     call (it runs per shell-history line and per persistence finding per rescore). Measured
+     CPU-only, order-alternated, 400 miss-path lines: 115 ms -> 95 ms, with output parity verified
+     across 405 hit and miss probes. Same fix the file already applied to jsonStr.
+   - drawTable builds into an array and joins once (was ~80,000 string concatenations at the 10,000
+     row cap), and appendLog appends a text node instead of re-assigning innerHTML, which made every
+     log line re-serialize and re-parse the whole panel.
+   - a row click repaints only the two rows whose selection changed, instead of walking every <tr>
+     in the grid and recomputing rowCls for each.
+   - Logs-tab column widths are keyed on the SECTION name instead of the table's index. Those
+     sections render conditionally, so "logs1" meant a different table from capture to capture and
+     saved widths landed on the wrong table whenever the column counts happened to match.
+   - the timeline "capped N of M" tally now counts the same way on both code paths (the past-cap
+     fast path counted pipe-bearing lines while the normal path counted only 11+ field rows).
+   - loadJournalWsl no longer builds the Events timeline twice; the Logons by-source-IP view no
+     longer computes the non-business-hours subset twice.
+   - the VirusTotal click validates the address is an IP literal before it reaches WScript.Shell.Run.
+   - FIX: the Processes tab in TREE view left __fullRows empty, so Export View -> CSV and Copy to
+     Clipboard both silently reported "Nothing to export" until you switched back to the flat table.
+     Tree view now exports the rows the tree is showing.
+   - A+/A- now scale the header row and modal cards too, not just #content (they sit outside it, so
+     the header stayed a fixed size while everything below it resized). Family fix from
+     vSphere-VM-Recovery; the .modal overlay itself is never zoomed so its backdrop still covers. */
 /* v1.10.3 - the row-detail pane now closes automatically when you switch tabs (it belongs to the
    tab it was opened from; leaving it open under a different tab's table was confusing). */
 /* v1.10.2 - Overview layout + white headings (operator follow-up):
@@ -789,10 +830,17 @@ function esc(s){ if(s==null) return ""; s=String(s);
 function nf(n){ n=String(n); var dot=n.indexOf("."); var dec=""; if(dot>=0){ dec=n.substring(dot); n=n.substring(0,dot); }
   var r="",c=0; for(var k=n.length-1;k>=0;k--){ r=n.charAt(k)+r; c++; if(c%3===0&&k>0) r=","+r; } return r+dec; }
 function setStatus(msg,cls){ var el=$("status"); el.innerHTML=esc(msg); el.className=cls||"muted"; }
-/* quiet=true appends WITHOUT forcing the log panel open (v0.12: perf/diagnostic lines) */
+/* quiet=true appends WITHOUT forcing the log panel open (v0.12: perf/diagnostic lines)
+   v1.11: appends a TEXT NODE instead of re-assigning innerHTML. `el.innerHTML+=` forces IE to
+   serialize the whole panel back to a string, re-parse it and rebuild the DOM on every line, so
+   the cost grew with the log's length - and a big parse writes hundreds of lines (every [perf]
+   line, every parser's notes, the whole run-timing summary). A text node also removes the need to
+   HTML-escape, and saveRunLog() still reads it back via innerText. */
 function appendLog(t, quiet){ var el=$("log"); if(el.getAttribute("data-ph")==="1"){ el.innerHTML=""; el.setAttribute("data-ph","0"); }
   if(!quiet){ el.style.display="block"; $("logToggle").innerHTML="Hide log"; }
-  el.innerHTML+=esc(t)+"\n"; el.scrollTop=el.scrollHeight; }
+  try{ el.appendChild(document.createTextNode(String(t)+"\n")); }
+  catch(e){ el.innerHTML+=esc(t)+"\n"; }
+  el.scrollTop=el.scrollHeight; }
 function trimStr(s){ return String(s).replace(/^\s+|\s+$/g,""); }
 function baseName(p){ if(!p) return ""; p=String(p); var i=Math.max(p.lastIndexOf("\\"),p.lastIndexOf("/")); return i>=0?p.substring(i+1):p; }
 function showEl(id,vis){ var e=$(id); if(!e) return; var c=e.className.replace(/\s*\bhide\b/g,"");
@@ -808,6 +856,15 @@ var FILE_IO="adodb";
 function zoneNote(){
   appendLog("NOTE: running from a network location - Windows zone policy blocks the UTF-8 file reader (ADODB.Stream). Falling back to ANSI file IO. UAC output is UTF-8; accented paths may look odd but triage is unaffected. For full fidelity copy this folder to a LOCAL path and run from there.");
 }
+/* NOTE (v1.11, negative result - do not "optimize" this again without measuring):
+   Reusing a single ADODB.Stream across reads instead of creating one per file looks like an obvious
+   win and is NOT. Benchmarked over the velociraptor per-pid /proc set (640 files / 851 KB) with the
+   strategy order ALTERNATED across passes: fresh-per-file mean 302 ms, shared-stream mean 483 ms,
+   FSO OpenAsTextStream mean 719 ms. A first attempt that ran the strategies in fixed order showed
+   the opposite, because whichever strategy ran first paid the filesystem/Defender first-touch cost
+   for the others - that cost, not COM object creation, is what dominates this step. (The 10.2 s
+   per-pid /proc figure in parse_log_20260719_180019.txt is likewise a cold-cache number; warm, the
+   same step is 400-800 ms.) Keep it simple: one stream per read. */
 function readUtf8(path){
   if(FILE_IO==="adodb"){
     try{
@@ -1372,6 +1429,9 @@ function parseCapture(root, input){
     JOURNALX={ loaded:false, events:[], note:"" };
     INFLCACHE="";                 // v0.10: per-run gz-inflation cache path (set by inflateLogs)
     PIVOT=null;                   // v0.11: a pinned timeline pivot window never survives into the next capture
+    // v1.11: per-capture caches - a stale entry here would point at the PREVIOUS capture's files /
+    // findings, which is exactly the cross-case contamination the JOURNALX reset above guards against
+    LOGSRC_CACHE=null; secInvalidate();
     // v0.9.1: clear the header pills up front so a failed/partial re-Analyze can never leave the
     // PREVIOUS capture's host/profile showing next to an error (mislabeled-evidence guard).
     $("profpill").className="pill clk hide"; CAPPROF=null;
@@ -1780,21 +1840,34 @@ function p2n(x){ x=String(x); return x.length<2?("0"+x):x; }
    big capture; past-cap rows are reported as "capped N of M". The MFTECmd-hybrid (PS1 ->
    virtualized-grid HTML) remains the noted fallback if this ever proves insufficient. */
 var TIMELINE_CAP=50000;
+/* MEMORY NOTE (v1.11, negative result - measured, do not "stream" this without re-measuring):
+   readLines() materializes the whole bodyfile as a JS string and then a per-line array, which on a
+   real capture is genuinely large (the hermes captures here are 200 MB / 1.13M lines, so the peak
+   is roughly a 400 MB string plus a 1.1M-element array). Streaming it looks like the obvious fix
+   and is dramatically WORSE: benchmarked on that exact 200 MB file, whole-file + split ran in
+   3.0 s, a 4 MB-chunked ReadText loop took 87 s, and ReadText(adReadLine) per line took 65 s -
+   ADODB.Stream.ReadText(n) does not scale with n, so any incremental read costs 20-30x. Parity of
+   parsed rows was verified identical across all three. 3 s for 200 MB is acceptable; the memory
+   spike is the price. If a capture ever DOES exhaust memory here, the fix is a smaller
+   TIMELINE_CAP plus a case window (/from /to), not incremental reading. */
 function parseBodyfile(root){
   TIMEL=[]; TIMECAP={shown:0,total:0};
   var lines=readLines(jp(root,"bodyfile/bodyfile.txt"));
   var cap=TIMELINE_CAP, total=0, win=(DFROM||DTO);
   for(var i=0;i<lines.length;i++){
     var ln=lines[i]; if(ln.indexOf("|")<0) continue;
+    // v1.11: count here so the tally means the same thing on BOTH paths. Previously the past-cap
+    // fast path counted every pipe-bearing line while the normal path counted only rows that also
+    // had 11+ fields, so "capped N of M" mixed two different definitions of M.
+    total++;
     // fast tally past the cap when nothing is filtering - avoid the split/object cost on 100k+ rows
-    if(!win && TIMEL.length>=cap){ total++; continue; }
+    if(!win && TIMEL.length>=cap){ continue; }
     var parts=ln.split("|"); if(parts.length<11) continue;
     // TSK: md5|name|inode|mode|uid|gid|size|atime|mtime|ctime|crtime - name may contain '|'
     var n=parts.length;
     var crtime=parts[n-1], ctime=parts[n-2], mtime=parts[n-3], atime=parts[n-4],
         size=parts[n-5], gid=parts[n-6], uid2=parts[n-7], mode=parts[n-8], inode=parts[n-9];
     var name=parts.slice(1, n-9).join("|");
-    total++;
     var mt=parseInt(mtime,10)||0, ct=parseInt(ctime,10)||0, cr=parseInt(crtime,10)||0;
     // case-window prefilter (mtime OR ctime OR crtime day inside window) - FILTER, never scored
     if(win){
@@ -1885,10 +1958,12 @@ function buildPersistence(root){
 function countFiles(fo){ var n=0; try{ var e=new Enumerator(fo.Files); for(;!e.atEnd();e.moveNext()) n++;
   var s=new Enumerator(fo.SubFolders); for(;!s.atEnd();s.moveNext()) n+=countFiles(s.item()); }catch(e){} return n; }
 function fileHasIoc(path){ try{ var t=lc(readUtf8(path)); for(var i=0;i<IOCS.length;i++){ if(t.indexOf(IOCS[i])>=0) return true; } }catch(e){} return false; }
-function firstFile(root, rels){ var fso=new ActiveXObject("Scripting.FileSystemObject");
-  for(var i=0;i<rels.length;i++){ var p=jp(root,rels[i]); if(fso.FileExists(p)) return p; } return ""; }
-function firstFolder(root, rels){ var fso=new ActiveXObject("Scripting.FileSystemObject");
-  for(var i=0;i<rels.length;i++){ var p=jp(root,rels[i]); if(fso.FolderExists(p)) return p; } return ""; }
+/* v1.11 perf: these two run from render paths as well as parsers (logonSrcPath called them once per
+   rendered logon row), so they use the singleton FSO instead of spinning up a COM object per call. */
+function firstFile(root, rels){
+  for(var i=0;i<rels.length;i++){ var p=jp(root,rels[i]); if(fileExists(p)) return p; } return ""; }
+function firstFolder(root, rels){
+  for(var i=0;i<rels.length;i++){ var p=jp(root,rels[i]); if(folderExists(p)) return p; } return ""; }
 
 /* ---------- Inventory (v0.3): a catalog map of key UAC artifacts, present/absent, with a link to
    open the raw file's folder in Explorer. "file" resolves the first existing candidate path;
@@ -4369,7 +4444,8 @@ function loadJournalWsl(){
     if(fso.FileExists(outp)){ parseJournalJson(readUtf8(outp)); got=JOURNALX.events.length; try{ fso.DeleteFile(outp); }catch(e0){} }
   }catch(e){ appendLog("journal parse error: "+e.message); }
   JOURNALX.loaded=true;
-  if(got){ JOURNALX.note=nf(got)+" high-signal journal event(s) parsed via WSL."; buildEvents(); rescoreAll(); render();
+  // v1.11: rescoreAll() ends with buildEvents(), so the explicit call here just built the timeline twice
+  if(got){ JOURNALX.note=nf(got)+" high-signal journal event(s) parsed via WSL."; rescoreAll(); render();
     setStatus(JOURNALX.note,"ok"); }
   else { JOURNALX.note="journalctl returned no parseable output (WSL journalctl may be older than the journal format, or the pull was empty). See the log."; setStatus(JOURNALX.note,"err"); }
 }
@@ -4586,6 +4662,7 @@ function rescoreAll(){
     if((r.restartPolicy==="always"||r.restartPolicy==="unless-stopped") && r.score>=3){
       r.score+=1; r.tags.push("CTR-PERSIST"); r.reasons.push("restart policy '"+r.restartPolicy+"' keeps this already-suspicious container alive across reboots (container-native persistence)"); } }
   buildEvents();   // v0.6: rebuild the unified timeline once scores are final
+  secInvalidate(); // v1.11: scores changed, so the cached Security assessment must be rebuilt
 }
 /* v1.7: known Linux implant / RAT / C2 framework / coin-miner names, matched anywhere in a
    persistence command line. A NAME MATCH is an indicator (like an IOC hit), not a technique - so
@@ -4601,14 +4678,24 @@ function reEsc(s){ return String(s).replace(/[.*+?^${}()|[\]\\\-]/g,"\\$&"); }
    Returns {name, where} | null. where: 'basename' or 'path' (a program/path component = full
    confidence) vs 'arg' (whole-word only in argument text = low confidence). The caller scores by
    confidence, and the content-sweep gate only trusts basename/path matches. */
+/* v1.11 perf: the arg-boundary patterns are compiled ONCE, not once per name per call. implantHit
+   runs for every shell-history line (via hostileLine) and every persistence finding on every
+   rescore, and the miss path - the common one - fell through to building all 60+ RegExp objects
+   each time. Same lesson already applied to jsonStr for the WSL journal pull. */
+var IMPLANT_ARG_RE=null;
+function implantArgRes(){
+  if(!IMPLANT_ARG_RE){ IMPLANT_ARG_RE=[];
+    for(var z=0;z<IMPLANT_NAMES.length;z++)
+      IMPLANT_ARG_RE.push({name:IMPLANT_NAMES[z], re:new RegExp("(^|[^a-z0-9_])"+reEsc(IMPLANT_NAMES[z])+"([^a-z0-9_]|$)")}); }
+  return IMPLANT_ARG_RE; }
 function implantHit(s){ var lc2=lc(s), toks=lc2.split(/[\s'"();|&<>` ]+/), i, t, c;
   for(t=0;t<toks.length;t++){ var tok=toks[t]; if(!tok) continue;
     var comps=tok.split("/"), base=comps[comps.length-1].replace(/[=,].*$/,"");
     for(i=0;i<IMPLANT_NAMES.length;i++){ var nm=IMPLANT_NAMES[i];
       if(base===nm || base.indexOf(nm+".")===0 || base.indexOf(nm+"-")===0) return {name:nm, where:"basename"};
       for(c=0;c<comps.length;c++){ if(comps[c]===nm) return {name:nm, where:"path"}; } } }
-  for(i=0;i<IMPLANT_NAMES.length;i++){ var nm2=IMPLANT_NAMES[i];
-    if(new RegExp("(^|[^a-z0-9_])"+reEsc(nm2)+"([^a-z0-9_]|$)").test(lc2)) return {name:nm2, where:"arg"}; }
+  var ar=implantArgRes();
+  for(i=0;i<ar.length;i++){ if(ar[i].re.test(lc2)) return {name:ar[i].name, where:"arg"}; }
   return null; }
 /* v1.7: reverse-shell / backpipe / encoded-loader C2 tradecraft in a persistence command line.
    Returns [tag, score, reason] triples (deduped against already-present tags by the caller). */
@@ -5165,6 +5252,7 @@ function geoBatch(list, off){
                      country:(o.match(/"country"\s*:\s*"([^"]*)"/)||["",""])[1],
                      asn:(o.match(/"as"\s*:\s*"([^"]*)"/)||["",""])[1] };
           }
+          secInvalidate();   // v1.11: geo chips appear inside security evidence strings
         } else { GEO_STATE="failed"; appendLog("Geo/ASN: HTTP "+x.status+" from ip-api.com - enrichment stopped (rate limit or offline)."); }
       }catch(e2){ GEO_STATE="failed"; }
       if(ok) window.setTimeout(function(){ geoBatch(list, off+100); }, 4500);   // free tier: 15 req/min
@@ -5488,7 +5576,7 @@ function setTab(t, quiet){
   showEl("netChart", t==="net");
   showEl("scoreWrap", !!SCORE_TABS[t]);                       // v1.5.1: min-score filter
   showEl("nbhWrap", !!NBH_TABS[t]);                           // v1.6: non-business-hours filter
-  if(!isOv && !isLogs && !isEv && !isPersist && !isApps && !isBrowser && !isSec){ $("q").value=QUERY; }
+  if(!isOv && !isLogs && !isEv && !isPersist && !isApps && !isBrowser && !isSec && !isCtr){ $("q").value=QUERY; }   // v1.11: isCtr was missing from this list
   if(!quiet) render();
 }
 /* v1.4: heading + one-line description shown above every table-card tab */
@@ -6251,6 +6339,20 @@ function exportContainers(){
    Status vocabulary: FAIL (confirmed-ish indicator / weakness), WARN (worth a look), PASS (checked,
    clean), NA (the source artifact was not collected - never a false all-clear). sev drives the
    banner roll-up; only FAIL/WARN carry sev. Findings are LEADS to confirm on the underlying tab. */
+/* v1.11 perf: the security checks are a pure function of the PARSED data (plus the TZ label and geo
+   chips baked into their evidence strings) - nothing in them reads a render-time filter. They used
+   to be recomputed from scratch on every Security-tab render, which meant three full passes over
+   TIMEL (up to 50,000 rows, one of them regex-testing every path) plus a complete buildLogonByIp()
+   aggregation every time the tab was opened or its Host-TZ box was ticked, and twice more for the
+   CSV export and the report. Now computed once and cached; secInvalidate() is called from the three
+   places that can change the answer: rescoreAll (data/scores), setTz (time rendering) and geo
+   enrichment (country/ASN chips). */
+var SECCACHE=null;
+function secInvalidate(){ SECCACHE=null; }
+function securityFindings(){
+  if(!SECCACHE) SECCACHE=computeSecurity();
+  return SECCACHE;
+}
 function computeSecurity(){
   var F=[]; var i,j;
   /* add(cat,status,sev,name,evidence,opt{ep,tab}) */
@@ -6610,7 +6712,7 @@ function secTableHtml(rows){
 }
 function renderSecurity(){
   if(!LASTROOT){ $("secBanner").innerHTML='<span class="muted">Analyze a capture first.</span>'; $("secCorrTbl").innerHTML=""; $("secPostTbl").innerHTML=""; $("secApacheTbl").innerHTML=""; return; }
-  var F=computeSecurity();
+  var F=securityFindings();
   var corr=[], post=[], apache=[], nFail=0, nWarn=0, nPass=0, nNa=0, i;
   for(i=0;i<F.length;i++){ var f=F[i];
     if(f.status==="FAIL") nFail++; else if(f.status==="WARN") nWarn++; else if(f.status==="PASS") nPass++; else nNa++;
@@ -6626,7 +6728,7 @@ function renderSecurity(){
 }
 function exportSecurity(){
   if(!LASTROOT){ setStatus("Analyze a capture first","err"); return; }
-  var F=computeSecurity(); F.sort(function(a,b){ if(a.cat!==b.cat) return a.cat<b.cat?-1:1; return secSort(a,b); });
+  var F=securityFindings().slice(0); F.sort(function(a,b){ if(a.cat!==b.cat) return a.cat<b.cat?-1:1; return secSort(a,b); });
   var lines=["Category,Result,Severity,Check,Evidence,PivotTime_"+tzLabel()];
   for(var i=0;i<F.length;i++){ var f=F[i];
     lines.push([cq(f.cat),cq(f.status),cq(f.sev),cq(f.name),cq(f.evidence),cq(f.ep?fmtTime(f.ep,true):"")].join(",")); }
@@ -6665,18 +6767,21 @@ function capWarnHtml(total, cap, how){
   return ' <span class="tag ioc" style="cursor:help" title="'+esc2(tip)+'">⚠ Maximum Rows Exceeded</span>'; }
 function drawTable(cols, rows, st, tabkey){
   var shown=rows.length>MAXROWS?MAXROWS:rows.length;
-  var html="<thead><tr>";
+  // v1.11: build into an array and join once. At the 10,000-row cap this was ~80,000 successive
+  // string concatenations; every other builder in this file already uses the array+join idiom.
+  var H=["<thead><tr>"];
   for(var c=0;c<cols.length;c++){ var arrow=(st.k===c)?(st.d>0?" ▲":" ▼"):"";
     // v0.13: every heading carries a tooltip (col.tip, falling back to the sort/resize hint)
-    html+='<th data-k="'+c+'" title="'+esc((cols[c].tip?cols[c].tip+" · ":"")+"Click to sort; drag the right edge to resize")+'">'+esc(cols[c].h)+arrow+'</th>'; }
-  html+="</tr></thead><tbody>";
+    H.push('<th data-k="'+c+'" title="'+esc((cols[c].tip?cols[c].tip+" · ":"")+"Click to sort; drag the right edge to resize")+'">'+esc(cols[c].h)+arrow+'</th>'); }
+  H.push("</tr></thead><tbody>");
   for(var i=0;i<shown;i++){ var r=rows[i]; var rc=rowCls(r);
-    html+='<tr data-i="'+i+'"'+(rc?(' class="'+rc+'"'):'')+' style="cursor:pointer">';
-    for(var k=0;k<cols.length;k++){ html+=cols[k].cell(r); }
-    html+="</tr>";
+    H.push('<tr data-i="'+i+'"'+(rc?(' class="'+rc+'"'):'')+' style="cursor:pointer">');
+    for(var k=0;k<cols.length;k++){ H.push(cols[k].cell(r)); }
+    H.push("</tr>");
   }
-  html+="</tbody>";
-  $("tbl").innerHTML=html;
+  H.push("</tbody>");
+  SELTR=null;   // v1.11: the grid is being replaced - the old selected <tr> is now detached
+  $("tbl").innerHTML=H.join("");
   $("count").innerHTML=nf(rows.length)+" row"+(rows.length===1?"":"s")+(shown<rows.length?(" (showing "+nf(shown)+")"+capWarnHtml(rows.length,MAXROWS)):"");
   var ths=$("tbl").getElementsByTagName("th");
   for(var j=0;j<ths.length;j++){ ths[j].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
@@ -6710,6 +6815,7 @@ function profileEmptyMsg(n, what){ if(n>0) return false;
     msg+=" Nearest substitute: Logs -> Service inventory ("+nf(SYSLOGSVC.length)+" programs seen writing to syslog).";
   $("tbl").innerHTML='<thead><tr><th>'+esc(what)+'</th></tr></thead><tbody><tr><td class="muted">'+esc(msg)+'</td></tr></tbody>';
   $("count").innerHTML="0 rows"; return true; }
+var SELTR=null;   // v1.11: the currently selected <tr> in the main grid (see the row-click handler)
 var PROC_TREE=false, PTREE_COLLAPSED={};
 /* v0.16/v0.17: suspicion-category multiselect (by scoring tag, with counts) - orthogonal to "flagged only" */
 function populateProcSus(){
@@ -6747,7 +6853,12 @@ function renderProcTree(){
   html+='</div>';
   $("tbl").innerHTML='<thead><tr><th>Process tree ('+nf(PROC.length)+' processes; click a row for detail, ▸/▾ to fold)</th></tr></thead><tbody><tr><td style="padding:0">'+html+'</td></tr></tbody>';
   $("count").innerHTML=nf(shown.count)+" shown";
-  window.__viewRows=[]; window.__fullRows=[];
+  // v1.11: keep the export/copy set populated in tree view. __viewRows stays empty (tree nodes carry
+  // data-pid, not the data-i row indices the detail pane uses), but __fullRows drives Export -> CSV
+  // and Copy to Clipboard - leaving it empty made both silently report "Nothing to export" whenever
+  // the Processes tab was in tree mode. Same rows the tree is showing, in PROC order.
+  var exp=[]; for(i=0;i<PROC.length;i++){ if(show[PROC[i].pid]) exp.push(PROC[i]); }
+  window.__viewRows=[]; window.__fullRows=exp;
   applyFreeze();
 }
 function treeNode(pid, depth, show, shown){
@@ -6810,14 +6921,23 @@ function logonDay(ep){ if(!ep) return 0; var d=new Date(ep*1000);
 function logonWhenCell(r){ return r.epoch?fmtTime(r.epoch,true):(r.when||"-"); }
 function logonMethodCell(r){ var m=r.method||""; if(r.cmd) m+=(m?" · ":"")+trunc(r.cmd,60); if(r.line && r.result!=="last-login") m+=(m?" · ":"")+r.line; return m; }
 function logonSrcType(r){ return String(r.src||"").split(":")[0]; }
-/* best-effort raw-file path for a logon row's source, for the clickable link */
-function logonSrcPath(r){ if(!LASTROOT) return ""; var st=logonSrcType(r), p="";
+/* best-effort raw-file path for a logon row's source, for the clickable link.
+   v1.11 perf: memoized per source TYPE (there are only a handful: auth.log / wtmp / btmp / lastlog /
+   last.txt). This is called once per RENDERED ROW, so on a 10,000-row logon table the uncached
+   version did 10,000 filesystem probes per redraw - and a redraw happens on every filter click. */
+var LOGSRC_CACHE=null;   // reset per capture in parseCapture
+function logonSrcPath(r){ if(!LASTROOT) return "";
+  var st=logonSrcType(r);
+  if(!LOGSRC_CACHE) LOGSRC_CACHE={};
+  if(LOGSRC_CACHE.hasOwnProperty(st)) return LOGSRC_CACHE[st];
+  var p="";
   if(st==="auth.log") p=firstFile(LASTROOT,["[root]/var/log/auth.log","[root]/var/log/secure"]);
   else if(st==="wtmp") p=jp(LASTROOT,"[root]/var/log/wtmp");
   else if(st==="btmp") p=jp(LASTROOT,"[root]/var/log/btmp");
   else if(st==="lastlog") p=jp(LASTROOT,"[root]/var/log/lastlog");
   else p=firstFile(LASTROOT,["live_response/system/"+st,"live_response/system/last.txt"]);
-  return (p && fileExists(p))?p:""; }
+  LOGSRC_CACHE[st]=(p && fileExists(p))?p:"";
+  return LOGSRC_CACHE[st]; }
 function logonSrcCell(r){ var p=logonSrcPath(r);
   return p ? '<td class="mono"><span class="lnk" data-open="'+esc(p)+'" title="Open the raw source file in Explorer">'+esc(r.src)+'</span></td>'
            : '<td class="mono muted">'+esc(r.src)+'</td>'; }
@@ -6900,13 +7020,15 @@ function renderLogon(){
   var brute=false; try{ brute=$("bruteOnly").checked; }catch(eb){}
   if(LOGON_BYIP){
     // v1.6: NBH aggregates only the out-of-hours events, so first/last/counts reflect the filter
-    var arows=[], agg=buildLogonByIp(NBHONLY?nbhLogonSubset():null);
+    // v1.11: compute the NBH subset once - it was rebuilt a second time just for the count line below
+    var nbhSub=NBHONLY?nbhLogonSubset():null;
+    var arows=[], agg=buildLogonByIp(nbhSub);
     for(var a2=0;a2<agg.length;a2++){ if(!passQ(agg[a2])) continue;
       if(brute && agg[a2].fails<BRUTE_THRESH) continue;   // v1.3: brute sources = 5+ failures
       arows.push(agg[a2]); }
     sortRows(arows,LIPCOLS,SORT.logonip); drawTable(LIPCOLS,arows,SORT.logonip,"logonip");
     if(!agg.length){ $("tbl").innerHTML='<thead><tr><th>Logons by source IP</th></tr></thead><tbody><tr><td class="muted">No logon rows carry a source IP in this capture.</td></tr></tbody>'; $("count").innerHTML="0 rows"; }
-    else $("count").innerHTML+=(brute?" · brute-force sources only (5+ failures)":"")+" · aggregated from "+nf(NBHONLY?nbhLogonSubset().length:LOGON.length)+" logon rows - click a row for detail, By source IP again for the flat view"+(NBHONLY?nbhNote():"");
+    else $("count").innerHTML+=(brute?" · brute-force sources only (5+ failures)":"")+" · aggregated from "+nf(nbhSub?nbhSub.length:LOGON.length)+" logon rows - click a row for detail, By source IP again for the flat view"+(NBHONLY?nbhNote():"");
     return;
   }
   populateLogonFilters();
@@ -6993,7 +7115,7 @@ function renderLogs(){
   // log integrity
   H.push('<div class="card"><h3 title="Tamper and coverage checks across the logs: utmp record alignment, broken rotation chains, out-of-order timestamps, zero-byte critical logs, journal rotation anomalies and hostname consistency.">Log integrity <span class="muted" style="font-weight:400;text-transform:none">- Tamper / rotation / alignment / coverage checks</span></h3>');
   if(!INTEGRITY.length){ H.push('<div class="ok" style="font-size:12px">No integrity anomalies detected (utmp record alignment, log rotation chain, timestamp ordering, journal coverage, hostname consistency all clean).</div>'); }
-  else { H.push('<div class="scroll" style="max-height:26vh"><table><thead><tr><th>Sev</th><th>Check</th><th>Detail</th></tr></thead><tbody>');
+  else { H.push('<div class="scroll" style="max-height:26vh"><table data-sec="integrity"><thead><tr><th>Sev</th><th>Check</th><th>Detail</th></tr></thead><tbody>');
     for(var i=0;i<INTEGRITY.length;i++){ var it=INTEGRITY[i];
       H.push('<tr'+(it.sev>=3?' class="row-flag"':(it.sev>=2?' class="row-warn"':''))+'><td class="first"><span class="sc '+sevCls(it.sev)+'">'+(it.sev||0)+'</span></td><td class="mono muted">'+esc(it.check)+'</td><td class="mono">'+esc(it.detail)+'</td></tr>'); }
     H.push('</tbody></table></div>'); }
@@ -7008,7 +7130,7 @@ function renderLogs(){
       +statCard(nf(J.flagged.length),"flagged gaps", J.flagged.length?"flag":"")+'</div>');
     if(J.span) H.push('<div class="muted mono" style="font-size:12px;margin:4px 0">Archived coverage '+esc(fmtUsec(J.span.from))+' → '+esc(fmtUsec(J.span.to))
       +(J.activeSys?('  ·  '+J.activeSys+' active/live journal(s) extend coverage to collection time'):'')+'</div>');
-    if(J.flagged.length){ H.push('<div class="scroll" style="max-height:20vh"><table><thead><tr><th>Gap (days)</th><th>From</th><th>To</th><th>Note</th></tr></thead><tbody>');
+    if(J.flagged.length){ H.push('<div class="scroll" style="max-height:20vh"><table data-sec="journalgaps"><thead><tr><th>Gap (days)</th><th>From</th><th>To</th><th>Note</th></tr></thead><tbody>');
       for(i=0;i<J.flagged.length;i++){ var g=J.flagged[i];
         H.push('<tr'+(g.genChange?' class="row-flag"':' class="row-warn"')+'><td class="mono first">'+g.days.toFixed(1)+'</td><td class="mono">'+esc(fmtUsec(g.from))+'</td><td class="mono">'+esc(fmtUsec(g.to))+'</td><td class="mono">'+(g.genChange?'<span class="tag sus">generation change</span>':'—')+'</td></tr>'); }
       H.push('</tbody></table></div>'); }
@@ -7018,7 +7140,7 @@ function renderLogs(){
   // syslog service inventory
   H.push('<div class="cards3"><div class="col3" style="width:49%"><div class="card"><h3>Service inventory <span class="muted" style="font-weight:400;text-transform:none">- programs writing to syslog (a poor-man\'s process list when live_response wasn\'t collected)</span></h3>');
   if(!SYSLOGSVC.length){ H.push('<div class="muted" style="font-size:12px">No syslog / messages in this capture.</div>'); }
-  else { H.push('<div class="scroll" style="max-height:30vh"><table><thead><tr><th>Program</th><th>Lines</th></tr></thead><tbody>');
+  else { H.push('<div class="scroll" style="max-height:30vh"><table data-sec="services"><thead><tr><th>Program</th><th>Lines</th></tr></thead><tbody>');
     for(i=0;i<SYSLOGSVC.length && i<40;i++){ var sv=SYSLOGSVC[i]; var flag=/tailscal|ngrok|teamviewer|anydesk|nc\b|socat|xmrig|miner|cloudflared|frpc|chisel/i.test(sv.prog);
       H.push('<tr'+(flag?' class="row-warn"':'')+'><td class="mono'+(flag?' first':'')+'">'+esc(sv.prog)+(flag?' <span class="tag sus">remote/exposure</span>':'')+'</td><td class="mono" style="text-align:right">'+nf(sv.n)+'</td></tr>'); }
     H.push('</tbody></table></div>'); }
@@ -7026,7 +7148,7 @@ function renderLogs(){
   // notable events
   H.push('<div class="col3" style="width:49%"><div class="card"><h3 title="High-signal one-off events pulled from syslog / kern.log: OOM kills, promiscuous-mode (sniffer) interfaces, USB attaches, kernel module / taint events, cron execution and new-unit summaries.">Notable log events <span class="muted" style="font-weight:400;text-transform:none">- OOM / promisc / USB / modules / cron / units</span></h3>');
   if(!LOGEVENTS.length){ H.push('<div class="muted" style="font-size:12px">No notable events (OOM kills, promiscuous mode, USB/module loads, cron/unit summaries).</div>'); }
-  else { H.push('<div class="scroll" style="max-height:30vh"><table><thead><tr><th>Kind</th><th>Detail</th></tr></thead><tbody>');
+  else { H.push('<div class="scroll" style="max-height:30vh"><table data-sec="notable"><thead><tr><th>Kind</th><th>Detail</th></tr></thead><tbody>');
     var ev=LOGEVENTS.slice(0); ev.sort(function(a,b){ return (b.sev||0)-(a.sev||0); });
     for(i=0;i<ev.length && i<60;i++){ var e=ev[i];
       H.push('<tr'+(e.sev>=3?' class="row-flag"':(e.sev>=2?' class="row-warn"':''))+'><td class="mono muted'+(e.sev>=2?' first':'')+'">'+esc(e.kind)+'</td><td class="mono">'+esc(e.detail)+'</td></tr>'); }
@@ -7034,8 +7156,13 @@ function renderLogs(){
   H.push('</div></div></div>');
   // v0.13: the sar CPU summary moved to the TOP of the Overview tab (sarSummaryHtml)
   $("logsBody").innerHTML=H.join("");
+  // v1.11: key persisted column widths on the SECTION name, not the table's index. The Logs tab
+  // emits its sections conditionally (no integrity findings / no journal / no syslog inventory), so
+  // "logs1" meant a different table from capture to capture - and since several of these tables
+  // share a column count, setupColResizeFor's length check happily applied the wrong saved widths.
   var tbls=$("logsBody").getElementsByTagName("table");
-  for(var t=0;t<tbls.length;t++){ setupColResizeFor(tbls[t],"logs"+t); }
+  for(var t=0;t<tbls.length;t++){ var sec=tbls[t].getAttribute("data-sec");
+    setupColResizeFor(tbls[t], "logs_"+(sec||("idx"+t))); }
   bindFreezeAll($("logsBody"));   // frozen headers on Service inventory / Notable events / etc.
 }
 
@@ -7786,7 +7913,7 @@ function generateReport(){
       repRows(BOOTS, 60, function(r){ return {cls:"", cells:[r.idx, r.id.substring(0,12)+"…", r.first, r.last]}; })));
     section("overview","Overview", ov.join(""));
     // --- Security assessment (v1.6) ---
-    var SECF=computeSecurity();
+    var SECF=securityFindings();
     var secCorr=[], secPost=[], secApache=[], sF=0,sW=0,sP=0,sN=0, si;
     for(si=0;si<SECF.length;si++){ var sf2=SECF[si];
       if(sf2.status==="FAIL") sF++; else if(sf2.status==="WARN") sW++; else if(sf2.status==="PASS") sP++; else sN++;
@@ -7974,8 +8101,21 @@ function init(){
   $("outDir").onkeyup=function(){ OUT_TOUCHED=true; };
   loadToolkitIoc();
 
+  /* v1.11: A+/A- now scale the WHOLE app, not just #content. The header sits outside #content, so
+     it kept its original size while everything below it grew or shrank; modal cards (profile /
+     help) live outside it too. Same fix as vSphere-VM-Recovery's fontStep: zoom the header and the
+     modal CARD - never the .modal overlay itself, which is position:fixed and must keep covering
+     the full viewport so the dim backdrop still works. */
   var zoom=0.9, zContent=$("content");
-  function applyZoom(){ zContent.style.zoom=zoom; zContent.style.width=(100/zoom)+"%"; var p=Math.round(zoom*100)+"%";
+  function applyZoom(){
+    zContent.style.zoom=zoom; zContent.style.width=(100/zoom)+"%";
+    var hs=document.getElementsByTagName("header");
+    if(hs.length){ hs[0].style.zoom=zoom; hs[0].style.width=(100/zoom)+"%"; }
+    var mm=["profModal","helpModal"];
+    for(var mi=0;mi<mm.length;mi++){ var m=$(mm[mi]); if(!m) continue;
+      var cards=m.getElementsByTagName("div");
+      if(cards.length) cards[0].style.zoom=zoom; }
+    var p=Math.round(zoom*100)+"%";
     $("fup").title="Larger text ("+p+")"; $("fdown").title="Smaller text ("+p+")"; }
   applyZoom();
   $("fup").onclick=function(){ zoom=Math.min(zoom+0.15,2.5); applyZoom(); };
@@ -8009,7 +8149,7 @@ function init(){
   $("nbhOnly").onclick=function(){ NBHONLY=this.checked; render(); };   // v1.6
   $("evNbh").onclick=function(){ render(); };                           // v1.6
   $("scoreMin").onchange=function(){ SCOREMIN=parseInt(this.value,10)||0; render(); };   // v1.5.1
-  function setTz(on){ TZVIEW=on;
+  function setTz(on){ TZVIEW=on; secInvalidate();   // v1.11: security evidence strings embed formatted times
     try{ $("tzMain").checked=on; }catch(e1){} try{ $("tzLogs").checked=on; }catch(e2){} try{ $("evTz").checked=on; }catch(e3){}
     try{ $("tzOv").checked=on; }catch(e4){} try{ $("tzPersist").checked=on; }catch(e5){} try{ $("tzApps").checked=on; }catch(e6){}
     try{ $("tzSec").checked=on; }catch(e7){}   // v1.6
@@ -8110,7 +8250,13 @@ function init(){
     if(mdc){ mdReg(mdc).sel={}; mdBtn(mdc); render(); return; }
     if(!attrUp(t,"data-udrop")){ mdCloseAll(); var udp=$("usersDropPanel"); if(udp && !/\bhide\b/.test(udp.className)) showEl("usersDropPanel",false); }
     // v0.16: click a public remote IP -> VirusTotal (launches the default browser)
-    var vt2=attrUp(t,"data-vt"); if(vt2){ openUrl("https://www.virustotal.com/gui/ip-address/"+vt2); return; }
+    // v1.11: the address comes from parsed EVIDENCE and is handed to WScript.Shell.Run, so validate
+    // it is an IP literal before building the URL. ss will not emit a quote in the peer column, but
+    // "attacker-controlled text reaches a shell exec" is not a thing to leave resting on that.
+    var vt2=attrUp(t,"data-vt");
+    if(vt2){ if(/^[0-9A-Fa-f.:]{3,45}$/.test(vt2)) openUrl("https://www.virustotal.com/gui/ip-address/"+vt2);
+      else setStatus("Not a valid IP literal - VirusTotal lookup skipped: "+trunc(vt2,40),"err");
+      return; }
     var op=attrUp(t,"data-open"); if(op){ openInExplorer(op); return; }
     var jmp=attrUp(t,"data-jump"); if(jmp){ var je=$(jmp); if(je && je.scrollIntoView) try{ je.scrollIntoView(true); }catch(ej){} return; }
     var gt2=attrUp(t,"data-gotab"); if(gt2){ setTab(gt2); return; }   // v0.13: stat cards can open a tab
@@ -8129,10 +8275,14 @@ function init(){
     if(pf!=null && pf!==""){ openPersistFile(parseInt(pf,10)); return; }
     var di=n.getAttribute("data-i");
     if(di!=null && di!=="" && (TAB==="proc"||TAB==="net"||TAB==="logon"||TAB==="time"||TAB==="web"||TAB==="users"||TAB==="audit"||TAB==="ssh"||TAB==="actions")){ var ix=parseInt(di,10); openRowDetail(ix);
-      var trs=$("tbl").getElementsByTagName("tr");
-      for(var z=0;z<trs.length;z++){ var zi=trs[z].getAttribute("data-i");
-        if(zi!=null&&zi!==""){ var rows=window.__viewRows||[]; var zr=rows[parseInt(zi,10)]; var base=zr?rowCls(zr):"";
-          trs[z].className=(parseInt(zi,10)===ix)?((base?base+" ":"")+"sel"):base; } } }
+      // v1.11: repaint only the two rows whose selection state actually changes. This used to walk
+      // EVERY <tr> in the grid and recompute rowCls for each - up to 10,000 rows of DOM attribute
+      // reads and class writes on every single row click.
+      var vr=window.__viewRows||[];
+      if(SELTR){ try{ var pi=parseInt(SELTR.getAttribute("data-i"),10);
+          SELTR.className=vr[pi]?rowCls(vr[pi]):""; }catch(e9){} SELTR=null; }
+      var nbase=vr[ix]?rowCls(vr[ix]):"";
+      n.className=(nbase?nbase+" ":"")+"sel"; SELTR=n; }
   };
 
   var cli=parseCli(); var hadCli=false;
