@@ -74,7 +74,7 @@ var SENTINELS = [
     "implantHit", "implantArgRes", "rescoreAll", "correlatePersistence",
     "computeSecurity", "securityFindings", "secInvalidate",
     "logonSrcPath", "renderProcTree", "drawTable", "render", "setTab",
-    "exportView", "generateReport", "init"
+    "exportView", "generateReport", "init", "ensureAppIcon"
 ];
 var bad = [], i;
 for (i = 0; i < SENTINELS.length; i++) {

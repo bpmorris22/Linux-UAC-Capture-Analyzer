@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Linux UAC Capture Analyzer app icon (master, used for 32px and up) -->
+  <rect x="0" y="0" width="256" height="256" rx="48" fill="#0B1220"/>
+  <path d="M40 72 V40 H72 M184 40 H216 V72 M216 184 V216 H184 M72 216 H40 V184"
+        fill="none" stroke="#22D3EE" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="128" y="150" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="700"
+        font-size="68" letter-spacing="1" fill="#F8FAFC">UAC</text>
+  <line x1="60" y1="178" x2="196" y2="178" stroke="#22D3EE" stroke-width="6" stroke-linecap="round" opacity="0.75"/>
+</svg>

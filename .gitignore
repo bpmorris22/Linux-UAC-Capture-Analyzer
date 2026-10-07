@@ -11,3 +11,6 @@ SQLECmd-Wrapper.hta
 UAC-Triage-Tool.sqlecmd.txt
 UAC-Triage-Tool.colw.txt
 offline.txt
+
+# app icon written next to the app at launch (source of truth is icon/Linux-UAC-Analyzer.ico)
+/Linux-UAC-Analyzer.ico
