@@ -358,7 +358,7 @@
 <tr><th>Rule</th><th>Score</th><th>Tag</th></tr>
 <tr><td>Executable under /tmp, /var/tmp, /dev/shm, /run/user</td><td>+2</td><td>TMPEXEC</td></tr>
 <tr><td>Interactive/decoder shell one-liner (nc/socat, sh -i, base64 -d, python -c, curl|sh, /dev/tcp)</td><td>+2</td><td>SHELLCMD</td></tr>
-<tr><td>Kernel-thread name masquerade (kworker-like, unbracketed)</td><td>+2</td><td>MASQ</td></tr>
+<tr><td>Kernel-thread name masquerade (kworker-like, unbracketed)</td><td>+3</td><td>MASQ</td></tr>
 <tr><td>Running binary deleted from disk</td><td>+3</td><td>DELETED</td></tr>
 <tr><td>PID hidden from ps (corroborated by /proc traces / uncorroborated)</td><td>+3 / +2</td><td>HIDDEN-PID</td></tr>
 <tr><td>LD_PRELOAD set in process environment</td><td>+3</td><td>LD_PRELOAD</td></tr>
@@ -533,7 +533,7 @@
   <li><b>⚠ Maximum Rows Exceeded</b> means the filtered set is larger than the render cap - the grid is truncated; filter further or Export → CSV for everything.</li>
   <li><b>Click a row</b> for the detail pane (reasons, ATT&amp;CK, copy); <b>click column headers</b> to sort; <b>drag header edges</b> to resize (double-click to reset; widths persist per view).</li>
   <li><b>open folder</b> links select the raw file in Explorer - the extracted capture is the evidence; the app is a lens.</li>
-  <li>Self-update: the <b>Update</b> button appears when a newer release exists on GitHub and replaces the .hta in place; on success <span class="vnew">v0.9.1</span> the app <b>closes automatically</b> after you click OK - just reopen it to run the new version.</li>
+  <li>Self-update: the <b>Update</b> button appears when a newer release exists on GitHub and replaces the .hta in place - only if the download matches the SHA-256 GitHub publishes for the release file <span class="vnew">v1.13</span>, and the old version is kept as <code>.bak</code>; on success <span class="vnew">v0.9.1</span> the app <b>closes automatically</b> after you click OK - just reopen it to run the new version.</li>
 </ul>
 
 <hr>
