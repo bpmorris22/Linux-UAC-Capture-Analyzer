@@ -74,7 +74,10 @@ var SENTINELS = [
     "implantHit", "implantArgRes", "rescoreAll", "correlatePersistence",
     "computeSecurity", "securityFindings", "secInvalidate",
     "logonSrcPath", "renderProcTree", "drawTable", "render", "setTab",
-    "exportView", "generateReport", "init", "ensureAppIcon"
+    "exportView", "generateReport", "init", "ensureAppIcon",
+    "readLogLines", "writeBat", "canonIp", "cronEnvLine", "udevCommands", "isSetid", "sshDest",
+    "dedupeFailedLogons", "fwStats", "distroEol", "procRunning", "iocSweepAll", "scanFileForIoc",
+    "viewFilter", "filterRows", "sortRows", "showMoreRows", "showDetail", "copyDetail", "psVerifiedAsset"
 ];
 var bad = [], i;
 for (i = 0; i < SENTINELS.length; i++) {

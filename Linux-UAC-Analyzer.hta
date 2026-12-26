@@ -511,7 +511,7 @@
       </div>
       <div class="subhead hide" id="tblSubhead"></div>
       <div class="scroll" id="tblScroll"><table id="tbl"></table></div>
-      <div class="muted" id="foot" style="font-size:11px;margin-top:6px">Times shown in UTC unless "host TZ" is ticked. Row tint = score (red ≥ 5, amber 3–4); red left-border = IOC hit. Click a row for detail. Case window (/from /to) filters the timeline only and never changes scores. Max <span id="maxrowLbl"></span> rows shown; export writes every parsed row matching the filters (note: the Timeline parse itself keeps at most 50,000 bodyfile rows - when that cap is hit the Overview says so; narrow /from /to to bring the rest into range).</div>
+      <div class="muted" id="foot" style="font-size:11px;margin-top:6px">Times shown in UTC unless "host TZ" is ticked. Row tint = score (red ≥ 5, amber 3–4); red left-border = IOC hit. Click a row for detail. Case window (/from /to) filters the timeline only and never changes scores. Tables draw 1,000 rows at a time, up to <span id="maxrowLbl"></span>; export writes every parsed row matching the filters (note: the Timeline parse itself keeps at most 50,000 bodyfile rows - when that cap is hit the Overview says so; narrow /from /to to bring the rest into range).</div>
     </div>
 
     <div class="card hide" id="detailCard">
@@ -525,7 +525,11 @@
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "1.12.0";
+var APP_VERSION = "1.13.0";
+/* v1.13.0 - whole-file review: evidence that was parsed wrongly or missed, checks that passed or failed
+   for the wrong reason, a report that ignored some of its own filters, and unverified self-updates.
+   Each change is explained where it was made - search for "v1.13". The parsers were tested against
+   synthetic captures; saved scores from earlier versions will differ (MASQ is now +3 and flags alone). */
 /* v1.11.0 - render-path performance + one export bug.
    METHOD NOTE, because it reversed the obvious conclusion: the 10.2 s "per-pid /proc deep-dive" in
    parse_log_20260719_180019.txt is a COLD-CACHE number. Re-running the same capture warm puts that
@@ -1601,7 +1605,7 @@ function finishParse(root, input){
       +(failed?("; "+failed+" step(s) FAILED - see above"):""));
     appendLog(pl.join("\n"), !failed);
     var fl=buildRunSummary();
-    setStatus("Parsed "+esc(META.host||baseName(root))+" in "+fmtDur(parseMs)+" - "+nf(PROC.length)+" processes, "+nf(NET.length)+" connections, "+nf(LOGON.length)+" logons, "+nf(TIMEL.length)+" timeline rows"
+    setStatus("Parsed "+(META.host||baseName(root))+" in "+fmtDur(parseMs)+" - "+nf(PROC.length)+" processes, "+nf(NET.length)+" connections, "+nf(LOGON.length)+" logons, "+nf(TIMEL.length)+" timeline rows"
       +(fl&&fl.flagged?(", "+nf(fl.flagged)+" flagged"):"")+".","ok");
     BUSY=false; $("procBtn").disabled=false;
     stopProcPill(true);
@@ -2061,12 +2065,12 @@ var INV_CATALOG=[
   {cat:"Network",    name:"/proc/net sockets",            kind:"file", rels:["live_response/network/proc_net_tcp.txt"], desc:"Kernel socket table (hidden-socket cross-check)"},
   {cat:"Network",    name:"Sockets (ss)",                 kind:"file", rels:["live_response/network/ss_-tanp.txt","live_response/network/ss_-anp.txt"], desc:"TCP/UDP sockets + owning process"},
   {cat:"Network",    name:"Netstat",                      kind:"file", rels:["live_response/network/netstat_-anp.txt","live_response/network/netstat_-an.txt"], desc:"Connections (fallback for ss)"},
-  {cat:"Network",    name:"Interfaces (ip/ifconfig)",     kind:"file", rels:["live_response/network/ip_addr_show.txt","live_response/network/ifconfig_-a.txt"], desc:"NIC addresses"},
+  {cat:"Network",    name:"Interfaces (ip/ifconfig)",     kind:"file", rels:["live_response/network/ip_addr.txt","live_response/network/ip_addr_show.txt","live_response/network/ip_a.txt","live_response/network/ifconfig_-a.txt","live_response/network/ifconfig.txt"], desc:"NIC addresses"},
   {cat:"Network",    name:"Routing table",                kind:"file", rels:["live_response/network/ip_route_show.txt","live_response/network/netstat_-rn.txt"], desc:"Routes"},
-  {cat:"Network",    name:"Firewall (iptables/nft)",      kind:"file", rels:["live_response/network/iptables_-L_-v_-n.txt","live_response/network/nft.txt"], desc:"Packet-filter rules"},
+  {cat:"Network",    name:"Firewall (iptables/nft)",      kind:"file", rels:["live_response/network/iptables_-L_-v_-n.txt","live_response/network/iptables.txt","live_response/network/nft_list_ruleset.txt","live_response/network/nft.txt"], desc:"Packet-filter rules"},
   {cat:"Network",    name:"ARP cache",                    kind:"file", rels:["live_response/network/arp_-a.txt"], desc:"Neighbour / ARP entries"},
   {cat:"Logons",     name:"Auth log",                     kind:"file", rels:["[root]/var/log/auth.log","[root]/var/log/secure"], desc:"sshd Accepted/Failed, sudo, su"},
-  {cat:"Logons",     name:"Login history (last)",         kind:"file", rels:["live_response/system/last.txt"], desc:"wtmp session history"},
+  {cat:"Logons",     name:"Login history (last)",         kind:"file", rels:["live_response/system/last_-a_-F.txt","live_response/system/last_-a_-F_-f_var_log_wtmp.txt","live_response/system/last_-i.txt","live_response/system/last.txt"], desc:"wtmp session history"},
   {cat:"Logons",     name:"Failed logins (lastb)",        kind:"file", rels:["live_response/system/lastb.txt"], desc:"btmp failed-login history"},
   {cat:"Logons",     name:"Per-user last login",          kind:"file", rels:["live_response/system/lastlog.txt"], desc:"lastlog table"},
   {cat:"Logons",     name:"Logged-in users (who)",        kind:"file", rels:["live_response/system/who.txt"], desc:"Current sessions at collection"},
@@ -4882,7 +4886,7 @@ function rescoreAll(){
     if(underTmp(pathish)){ r.score+=2; r.tags.push("TMPEXEC"); r.reasons.push("executable under a temp/ram path: "+pathish); }
     if(hasHidden(pathish)){ r.score+=1; r.tags.push("HIDDEN"); r.reasons.push("hidden path component: "+pathish); }
     if(isShellCmd(r.cmd)){ r.score+=2; r.tags.push("SHELLCMD"); r.reasons.push("interactive/decoder shell pattern in command line"); }
-    if(isMasq(r.cmd)){ r.score+=2; r.tags.push("MASQ"); r.reasons.push("kernel-thread-like name but not a bracketed kthread"); }
+    if(isMasq(r.cmd)){ r.score+=3; r.tags.push("MASQ"); r.reasons.push("kernel-thread-like name but not a bracketed kthread"); }
     if(r.deleted){ r.score+=3; r.tags.push("DELETED"); r.reasons.push("running binary deleted from disk (/proc/<pid>/exe -> ... (deleted))"); }
     if(r.hidden){
       // corroborated = ps saw it too, or /proc left exe/sha1/start evidence. An uncorroborated
@@ -4916,7 +4920,7 @@ function rescoreAll(){
   for(i=0;i<TIMEL.length;i++){ r=TIMEL[i]; r.tags=[]; r.reasons=[]; r.score=0;
     h=iocHit(r.blob);
     if(h){ r.score+=3; r.tags.push("IOC"); r.reasons.push("IOC/keyword hit: "+h); }
-    var execBit=/x/.test(String(r.mode));
+    var execBit=/[xst]/.test(String(r.mode)) && /^(-|r\/r|[0-7r])/.test(String(r.mode));   // v1.13: files only - every directory, socket and symlink carries x bits
     if(underTmp(r.path) && execBit){ r.score+=1; r.tags.push("TMPEXEC"); r.reasons.push("executable file under a temp/ram path"); }
     if(hasHidden(r.path)){ r.score+=1; r.tags.push("HIDDEN"); r.reasons.push("hidden path component"); }
     if(isSetid(r.mode)){ r.score+=1; r.tags.push("SETUID"); r.reasons.push("setuid/setgid mode bit"); }
@@ -5650,6 +5654,8 @@ function renderApacheCfg(){
   var rows=[];
   function row(k,v,chip,tip){ rows.push('<tr><td class="mono muted" style="white-space:nowrap">'+esc(k)+'</td><td class="mono" title="'+esc(tip||v)+'">'+esc(trunc(v,120))+(chip||"")+'</td></tr>'); }
   row("Source", A.base+" ("+A.flavor+") · "+nf(A.files)+" enabled config file(s)","");
+  if(A.incomplete){ var why="the *-enabled links were not in this extraction and could not be resolved - enabled vhost/module settings are unknown";
+    rows.push('<tr><td colspan="2" class="ioc">Incomplete: '+esc(why)+'. Values shown as unset, off or not enabled may be wrong.</td></tr>'); }
   row("Runs as", (A.user||"(no User directive)")+(A.group?(" / "+A.group):""), (lc(A.user||"")==="root")?warn("Apache runs as root"):(A.user?ok():warn("verify the effective account")));
   row("ServerTokens", A.tokens||"(unset - default Full)", lc(A.tokens)==="prod"?ok():warn("leaks version info - CIS: Prod"));
   row("ServerSignature", A.signature||"(unset - default Off)", lc(A.signature)==="on"?warn("version footer on server pages"):ok());
@@ -5667,11 +5673,7 @@ function renderApacheCfg(){
 }
 function renderWeb(){
   renderApacheCfg();   // v1.6: configuration section above the logs
-  var rows=[]; for(var i=0;i<WEBLOG.length;i++){ var r=WEBLOG[i];
-    if(!passQ(r)) continue;
-    if((DFROM||DTO) && r.epoch && !inDay(logonDay(r.epoch))) continue;
-    if(NBHONLY && !(r.epoch && isNbh(r.epoch))) continue;   // v1.6: non-business hours
-    rows.push(r); }
+  var rows=filterRows(WEBLOG, viewFilter("web"));
   sortRows(rows,WCOLS,SORT.web); drawTable(WCOLS,rows,SORT.web,"web");
   if(NBHONLY && WEBLOG.length) $("count").innerHTML+=nbhNote();
   if(!WEBLOG.length){
@@ -5712,14 +5714,10 @@ function renderUsers(){
     $("count").innerHTML+=" · groups with their member accounts - By group again for the accounts view";
     return;
   }
-  var sel=usersSelSet(), enOnly=false; try{ enOnly=$("usersEnabledOnly").checked; }catch(ue){}
-  var rows=[], inter=0, svc=0, enb=0;
+  var ufl=viewFilter("users"), rows=[], inter=0, svc=0, enb=0;
   for(var i=0;i<USERS.length;i++){ var r=USERS[i];
     if(r.interactive) inter++; if(svcAccount(r.user)) svc++; if(userEnabled(r)===true) enb++;
-    if(!passQ(r)) continue;
-    if(sel && !sel[r.user]) continue;   // v0.14: multiselect account filter
-    if(enOnly && userEnabled(r)!==true) continue;   // v0.17: enabled-only filter
-    rows.push(r); }
+    if(ufl(r)) rows.push(r); }
   sortRows(rows,UCOLS,SORT.users); drawTable(UCOLS,rows,SORT.users,"users");
   if(!USERS.length){ profileEmptyMsg(0,"accounts (/etc/passwd not in this capture)"); return; }
   $("count").innerHTML+=" · "+nf(inter)+" interactive-shell, "+nf(enb)+" enabled, "+nf(svc)+" service accounts"+(USERS.length && USERS[0].locked===null?" · shadow not collected (lock state unknown - Enabled shows ?)":"");
@@ -5745,12 +5743,7 @@ function isBruteAudit(r, set){
 }
 function renderAudit(){
   var brute=false; try{ brute=$("bruteOnly").checked; }catch(eb){}
-  var bset=brute?auditBruteSet():null;
-  var rows=[]; for(var i=0;i<AUDITX.length;i++){ var r=AUDITX[i];
-    if(!passQ(r)) continue;
-    if(brute && !isBruteAudit(r,bset)) continue;   // v1.3: brute-force only (repeated failed auth)
-    if((DFROM||DTO) && r.epoch && !inDay(logonDay(r.epoch))) continue;
-    rows.push(r); }
+  var rows=filterRows(AUDITX, viewFilter("audit"));
   sortRows(rows,ACOLS,SORT.audit); drawTable(ACOLS,rows,SORT.audit,"audit");
   if(!AUDITX.length){
     $("tbl").innerHTML='<thead><tr><th>Audited Records</th></tr></thead><tbody><tr><td class="muted">No auditd logs in this capture ([root]/var/log/audit/audit.log). Only hosts running auditd produce these - when present this is the closest Linux gets to process-creation telemetry (execve + login records).</td></tr></tbody>';
@@ -5787,7 +5780,7 @@ function sshRawPath(r){ if(!LASTROOT||!r) return "";
   return "";
 }
 function renderSshKeys(){
-  var rows=[]; for(var i=0;i<SSHKEYS.length;i++){ if(passQ(SSHKEYS[i])) rows.push(SSHKEYS[i]); }
+  var i, rows=filterRows(SSHKEYS, viewFilter("ssh"));
   sortRows(rows,KCOLS,SORT.ssh); drawTable(KCOLS,rows,SORT.ssh,"ssh");
   if(!SSHKEYS.length){
     $("tbl").innerHTML='<thead><tr><th>SSH keys</th></tr></thead><tbody><tr><td class="muted">No SSH key material in this capture - looked for per-user ~/.ssh (authorized_keys, id_*, *.pub) and /etc/ssh host keys. A logs-only or heavily-restricted collection may omit them; UAC full/ir_triage on a Linux host collects them.</td></tr></tbody>';
@@ -5808,12 +5801,7 @@ function renderActions(){
   // user multiselect (with per-user command counts)
   var uc={}, i; for(i=0;i<ACTIONS.length;i++){ uc[ACTIONS[i].user]=(uc[ACTIONS[i].user]||0)+1; }
   mdPopulate("actUser", uc);
-  var rows=[]; for(i=0;i<ACTIONS.length;i++){ var r=ACTIONS[i];
-    if(!passQ(r)) continue;
-    if(!mdPass("actUser", r.user)) continue;
-    if((DFROM||DTO) && r.epoch && !inDay(logonDay(r.epoch))) continue;   // case window (only affects timestamped rows)
-    if(NBHONLY && !(r.epoch && isNbh(r.epoch))) continue;   // v1.6: non-business hours
-    rows.push(r); }
+  var rows=filterRows(ACTIONS, viewFilter("actions"));
   sortRows(rows,NCMDCOLS,SORT.actions); drawTable(NCMDCOLS,rows,SORT.actions,"actions");
   if(NBHONLY && ACTIONS.length) $("count").innerHTML+=nbhNote();
   if(!ACTIONS.length){
@@ -6086,12 +6074,26 @@ function renderOverview(){
   for(i=0;i<LOGON.length;i++) if(LOGON[i].score>=3) all.push({s:LOGON[i].score,k:"logon",lab:LOGON[i].result+" "+LOGON[i].user+" from "+LOGON[i].ip});
   for(i=0;i<PERSFIND.length;i++) if(PERSFIND[i].score>=3) all.push({s:PERSFIND[i].score,k:"persist",lab:PERSFIND[i].src+": "+trunc(PERSFIND[i].cmd,55)});
   for(i=0;i<TIMEL.length;i++) if(TIMEL[i].score>=3) all.push({s:TIMEL[i].score,k:"time",lab:trunc(TIMEL[i].path,70)});
+  // v1.13: these were left out, so the panel could say "nothing suspicious" over a UID-0 clone or a privileged container
+  function addTop(arr, k, lab){ for(var y2=0;y2<arr.length;y2++) if(arr[y2].score>=3) all.push({s:arr[y2].score, k:k, lab:lab(arr[y2])}); }
+  addTop(USERS,"users",function(r){ return r.user+" (uid "+r.uid+") "+trunc((r.reasons||[]).join("; "),60); });
+  addTop(CONTAINERS,"containers",function(r){ return (r.names||String(r.id).substring(0,12))+": "+trunc((r.reasons||[]).join("; "),60); });
+  addTop(ACTIONS,"actions",function(r){ return r.user+": "+trunc(r.cmd,60); });
+  addTop(SSHKEYS,"ssh",function(r){ return r.kind+" "+r.scope+": "+trunc((r.reasons||[]).join("; "),55); });
+  addTop(WEBLOG,"web",function(r){ return r.ip+" "+r.method+" "+trunc(r.uri,55); });
+  addTop(AUDITX,"audit",function(r){ return r.typ+" "+(r.user||"-")+": "+trunc(r.detail,55); });
+  if(IOCHITS.length) all.push({s:5, k:"ioc", lab:nf(IOCHITS.length)+" IOC hit(s) in the collected files, first: "+trunc(IOCHITS[0].file,50)});
   for(i=0;i<INTEGRITY.length;i++) if(INTEGRITY[i].sev>=2) all.push({s:INTEGRITY[i].sev+2,k:"integrity",lab:INTEGRITY[i].check+": "+trunc(INTEGRITY[i].detail,60)});
   // v0.10: dual-use tooling installs are surfaced in Recent package activity (SUS chip), not in the
   // "suspicious" top list - installing tcpdump/nmap is context, not an indicator on its own.
   all.sort(function(a,b){ return b.s-a.s; });
-  var th="";
-  for(i=0;i<all.length && i<16;i++){ th+='<div><span class="sc '+scClass(all[i].s)+'">'+all[i].s+'</span> <span class="muted">['+all[i].k+']</span> '+esc(all[i].lab)+'</div>'; }
+  // at most 4 rows per dataset while others still have findings - one web scanner can fill the list by itself
+  var th="", perK={}, top=[], rest=[], nAll=all.length;
+  for(i=0;i<all.length && top.length<16;i++){ var kk=all[i].k; if((perK[kk]||0)<4){ perK[kk]=(perK[kk]||0)+1; top.push(all[i]); } else if(rest.length<16) rest.push(all[i]); }
+  for(i=0;i<rest.length && top.length<16;i++) top.push(rest[i]);
+  top.sort(function(a,b){ return b.s-a.s; }); all=top;
+  for(i=0;i<all.length;i++){ th+='<div><span class="sc '+scClass(all[i].s)+'">'+all[i].s+'</span> <span class="muted">['+all[i].k+']</span> '+esc(all[i].lab)+'</div>'; }
+  if(nAll>all.length) th+='<div class="muted" style="font-size:11px">'+nf(nAll-all.length)+' more flagged row(s) on the individual tabs (at most 4 per dataset are listed first)</div>';
   if(!all.length) th='<div class="ok">No rows scored suspicious (score ≥ 3) in this capture.</div>';
   $("ovTop").innerHTML=th;
 
@@ -6394,12 +6396,7 @@ function renderPackages(){
   mdReg("pkgAct","Action"); mdPopulate("pkgAct", actCounts);
   // v0.17: suspicious-only filter (watchlist tooling + IOC matches); v1.6: user-requested-only filter
   var susOnly2=false, urOnly=false; try{ susOnly2=$("pkgSusOnly").checked; urOnly=$("pkgUserReqOnly").checked; }catch(eps){}
-  var PLIST=[];
-  for(var z2=0;z2<PKGS.length;z2++){ var pz2=PKGS[z2];
-    if(susOnly2 && !(pz2.susp || iocHit(pz2.blob))) continue;
-    if(urOnly && !pkgUserRequested(pz2)) continue;
-    if(!mdPass("pkgAct", pz2.action)) continue;
-    PLIST.push(pz2); }
+  var PLIST=filterRows(PKGS, viewFilter("pkg"));
   var h='<thead><tr><th title="Install/change time (normalized from the host-local apt/dpkg logs; obeys the host-TZ toggle)">When ('+esc(tzLabel())+')</th>'
     +'<th title="install / upgrade / remove / purge / downgrade">Action</th>'
     +'<th title="Package name (SUS chip = dual-use tooling watchlist; IOC = matched your IOC list)">Package</th>'
@@ -6715,7 +6712,8 @@ function securityFindings(){
 function procRunning(re){
   for(var i=0;i<PROC.length;i++){ var p=PROC[i], c=trimStr(p.cmd||""); if(c.charAt(0)==="[") continue;
     var t=c.split(/\s+/), n;
-    for(n=0;n<2 && n<t.length;n++){ if(re.test(t[n].substring(t[n].lastIndexOf("/")+1).replace(/:$/,""))) return true; }
+    var seen=0; for(n=0;seen<2 && n<t.length;n++){ if(n && t[n].charAt(0)==="-") continue; seen++;   // skips interpreter options: "python3 -s /usr/sbin/firewalld"
+      if(re.test(t[n].substring(t[n].lastIndexOf("/")+1).replace(/:$/,""))) return true; }
     if(p.exe && re.test(baseName(String(p.exe).replace(/ \(deleted\)$/,"")))) return true; }
   return false; }
 /* v1.13: what the captured firewall dumps actually filter. `iptables -L -v` rows open with the packet
@@ -7189,14 +7187,67 @@ function scoreCell(r){ return '<td class="first"><span class="sc '+scClass(r.sco
 function rowCls(r){ var c=""; if(r.score>=5) c="row-flag"; else if(r.score>=3) c="row-warn"; if(hasIocTag(r)) c+=(c?" ":"")+"ioc"; return c; }
 function hasIocTag(r){ for(var i=0;i<r.tags.length;i++) if(r.tags[i]==="IOC") return true; return false; }
 function hasTag(r,t){ for(var i=0;i<r.tags.length;i++) if(r.tags[i]===t) return true; return false; }
-function passQ(r){ if(SUSONLY && r.score<3) return false;
-  if(SCOREMIN>0 && SCORE_TABS[TAB] && (r.score||0)<SCOREMIN) return false;   // v1.5.1: min-score filter
-  if(QUERY && r.blob.indexOf(QUERY)<0) return false; return true; }
+/* tab = the dataset the row belongs to (default: the open tab) - the min-score filter covers only some
+   datasets, and the report filters all of them whichever tab happens to be open. blobIdx: SSH keys keep
+   the key material in .blob, so their search text lives there (searching by user/comment found nothing). */
+function passQ(r, tab){ if(SUSONLY && r.score<3) return false;
+  if(SCOREMIN>0 && SCORE_TABS[tab||TAB] && (r.score||0)<SCOREMIN) return false;   // v1.5.1: min-score filter
+  if(QUERY && String(r.blobIdx||r.blob||"").indexOf(QUERY)<0) return false; return true; }
+/* v1.13: ONE row filter per dataset, used by the on-screen table and by the filtered report. They used
+   to be written out twice and drifted: the report announced brute-force / persistence-score filters it
+   never applied. Reads the controls once and returns function(row) -> keep? */
+function viewFilter(tab){
+  function on(id){ try{ return !!$(id).checked; }catch(e){ return false; } }
+  function num(id,d){ try{ var n=parseInt($(id).value,10); return isNaN(n)?d:n; }catch(e){ return d; } }
+  var win=!!(DFROM||DTO), nbh=NBHONLY && NBH_TABS[tab], brute=on("bruteOnly");
+  function q(r){ return passQ(r,tab); }
+  function when(r){ return !(win && r.epoch && !inDay(logonDay(r.epoch))) && !(nbh && !(r.epoch && isNbh(r.epoch))); }
+  if(tab==="proc") return function(r){ return q(r) && mdPassAny("procSus", r.tags||[]); };
+  if(tab==="net"){ var pub=on("netPubOnly");
+    return function(r){ return q(r) && !(pub && !(r.peerAddr && !ipIsLocal(r.peerAddr))) && mdPass("netLoc", netLocOf(r)) && mdPass("netType", netSvcOf(r)); }; }
+  if(tab==="logon"){ var hideLL=on("logfHideLastlog"), fr=mdSet("logfResult");
+    var lf=function(r){ if(!q(r) || (brute && !isBruteLogon(r)) || !mdPass("logfUser", trimStr(r.user)) || !mdPass("logfSrc", logonSrcType(r)) || !mdPass("logfResult", r.result)) return false;
+      // v0.15: lastlog rows are per-account STATE (shown on Users) - hidden by default, unless the
+      // result filter explicitly includes last-login
+      if(hideLL && r.result==="last-login" && !(fr && fr["last-login"])){ lf.lastlogHidden++; return false; }
+      return when(r); };
+    lf.lastlogHidden=0; return lf; }
+  if(tab==="time") return function(r){ if(!q(r)) return false;
+    // v0.11 pivot window: any timestamp inside +/-15 min of the anchor keeps the row
+    if(PIVOT && !((r.mtime>=PIVOT.from&&r.mtime<=PIVOT.to)||(r.ctime>=PIVOT.from&&r.ctime<=PIVOT.to)
+                ||(r.crtime>=PIVOT.from&&r.crtime<=PIVOT.to)||(r.atime>=PIVOT.from&&r.atime<=PIVOT.to))) return false;
+    return !(nbh && !nbhTimeRow(r)); };
+  if(tab==="web") return function(r){ return q(r) && when(r); };
+  if(tab==="actions") return function(r){ return q(r) && mdPass("actUser", r.user) && when(r); };
+  if(tab==="audit"){ var bset=brute?auditBruteSet():null;
+    return function(r){ return q(r) && !(brute && !isBruteAudit(r,bset)) && when(r); }; }
+  if(tab==="users"){ var sel=usersSelSet(), enOnly=on("usersEnabledOnly");
+    return function(r){ return q(r) && !(sel && !sel[r.user]) && !(enOnly && userEnabled(r)!==true); }; }
+  if(tab==="persist"){ var pMin=num("pfMinScore",1); return function(r){ return (r.score||0)>=pMin; }; }
+  if(tab==="pkg"){ var su=on("pkgSusOnly"), ur=on("pkgUserReqOnly");
+    return function(p){ return !(su && !(p.susp || iocHit(p.blob))) && !(ur && !pkgUserRequested(p)) && mdPass("pkgAct", p.action); }; }
+  if(tab==="events"){ var minSc=num("evMinScore",0), tool=on("evToolOnly"), notable=on("evNotable"), nbhE=on("evNbh");
+    return function(e){ if(e.score<minSc || !mdPass("evKind", e.kind)) return false;
+      if(notable && !NOTABLE_KINDS[e.kind]) return false;   // v0.14: notable-events filter
+      if(tool && !hasTag(e,"TOOLING")) return false;        // v1.4: spot recently installed dual-use tools
+      if(nbhE && !(e.epoch && isNbh(e.epoch))) return false;
+      if(EVQ && e.blob.indexOf(EVQ)<0) return false;
+      if(EVFROM||EVTO){ var d=eventDay(e.epoch); if((EVFROM && d<EVFROM) || (EVTO && d>EVTO)) return false; }
+      return true; }; }
+  return q;
+}
+function filterRows(arr, f){ var o=[], i; for(i=0;i<arr.length;i++){ if(f(arr[i])) o.push(arr[i]); } return o; }
+/* v1.13: each row's sort key is computed ONCE. The comparator used to call the key function twice per
+   comparison - over a million lower-case copies to sort a 50,000-row timeline by path, repeated after
+   every pause in typing. The original index breaks ties, so equal rows keep their order. */
 function sortRows(rows, cols, st){
-  var sk=cols[st.k].sk, dir=st.d;
-  rows.sort(function(a,b){ var x=sk(a),y=sk(b);
-    if(typeof x==="number"&&typeof y==="number") return (x-y)*dir;
-    x=String(x); y=String(y); return x<y?-dir:(x>y?dir:0); });
+  var sk=cols[st.k].sk, dir=st.d, n=rows.length, K=new Array(n), i, k;
+  for(i=0;i<n;i++){ k=sk(rows[i]); K[i]={k:k, s:(typeof k==="number")?null:String(k), i:i, r:rows[i]}; }
+  K.sort(function(a,b){
+    if(a.s===null && b.s===null){ var d=a.k-b.k; return d?d*dir:a.i-b.i; }
+    var x=a.s===null?String(a.k):a.s, y=b.s===null?String(b.k):b.s;
+    return x<y?-dir:(x>y?dir:a.i-b.i); });
+  for(i=0;i<n;i++) rows[i]=K[i].r;
 }
 /* v1.6: one consistent, prominent truncation warning for every capped table. total = rows the
    current filters produced; cap = rows actually rendered. Returned only when truncated. The tooltip
@@ -7210,6 +7261,26 @@ function capWarnHtml(total, cap, how){
     +"Narrow it with the search box and the filters above (score / date range / type / user), "
     +(how||("or use Export → CSV to write all "+nf(total)+" rows to file."));
   return ' <span class="tag ioc" style="cursor:help" title="'+esc2(tip)+'">⚠ Maximum Rows Exceeded</span>'; }
+var DRAW_PAGE=1000, DRAWN=null;
+function rowsHtml(cols, rows, from, to){
+  var H=[], i, k; for(i=from;i<to;i++){ var r=rows[i], rc=rowCls(r);
+    H.push('<tr data-i="'+i+'"'+(rc?(' class="'+rc+'"'):'')+' style="cursor:pointer">');
+    for(k=0;k<cols.length;k++) H.push(cols[k].cell(r));
+    H.push("</tr>"); }
+  return H.join(""); }
+function moreRowHtml(){ if(!DRAWN || DRAWN.n>=DRAWN.max) return "";
+  return '<tr id="moreRow"><td colspan="'+DRAWN.cols.length+'" style="text-align:center"><span class="lnk" onclick="showMoreRows()">Show '+nf(Math.min(DRAW_PAGE,DRAWN.max-DRAWN.n))+' more rows ('+nf(DRAWN.max-DRAWN.n)+' not drawn yet)</span></td></tr>'; }
+/* appends the next page without touching the rows already drawn (selection and scroll stay put). The new
+   rows are parsed inside a scratch table and moved across - writing innerHTML on a live tbody is not
+   dependable in mshta. */
+function showMoreRows(){
+  if(!DRAWN) return; var D=DRAWN, to=Math.min(D.max, D.n+DRAW_PAGE), old=$("moreRow"), i;
+  if(!old) return; var body=old.parentNode, tmp=document.createElement("div"), html=rowsHtml(D.cols, D.rows, D.n, to);
+  D.n=to; tmp.innerHTML="<table><tbody>"+html+moreRowHtml()+"</tbody></table>";
+  body.removeChild(old);
+  var src=tmp.getElementsByTagName("tbody")[0]; while(src.firstChild) body.appendChild(src.firstChild);
+  var s=$("shownN"); if(s) s.innerHTML=nf(to);
+}
 function drawTable(cols, rows, st, tabkey){
   var shown=rows.length>MAXROWS?MAXROWS:rows.length;
   // v1.11: build into an array and join once. At the 10,000-row cap this was ~80,000 successive
@@ -7219,15 +7290,13 @@ function drawTable(cols, rows, st, tabkey){
     // v0.13: every heading carries a tooltip (col.tip, falling back to the sort/resize hint)
     H.push('<th data-k="'+c+'" title="'+esc((cols[c].tip?cols[c].tip+" · ":"")+"Click to sort; drag the right edge to resize")+'">'+esc(cols[c].h)+arrow+'</th>'); }
   H.push("</tr></thead><tbody>");
-  for(var i=0;i<shown;i++){ var r=rows[i]; var rc=rowCls(r);
-    H.push('<tr data-i="'+i+'"'+(rc?(' class="'+rc+'"'):'')+' style="cursor:pointer">');
-    for(var k=0;k<cols.length;k++){ H.push(cols[k].cell(r)); }
-    H.push("</tr>");
-  }
+  // v1.13: draw one page; the rest follows on "show more". Sorting, filtering and CSV cover every row.
+  DRAWN={cols:cols, rows:rows, n:Math.min(shown,DRAW_PAGE), max:shown};
+  H.push(rowsHtml(cols, rows, 0, DRAWN.n)); H.push(moreRowHtml());
   H.push("</tbody>");
   SELTR=null;   // v1.11: the grid is being replaced - the old selected <tr> is now detached
   $("tbl").innerHTML=H.join("");
-  $("count").innerHTML=nf(rows.length)+" row"+(rows.length===1?"":"s")+(shown<rows.length?(" (showing "+nf(shown)+")"+capWarnHtml(rows.length,MAXROWS)):"");
+  $("count").innerHTML=nf(rows.length)+" row"+(rows.length===1?"":"s")+(DRAWN.n<rows.length?(' (showing <span id="shownN">'+nf(DRAWN.n)+'</span>)'+capWarnHtml(rows.length,MAXROWS)):"");
   var ths=$("tbl").getElementsByTagName("th");
   for(var j=0;j<ths.length;j++){ ths[j].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
     if(t && /\bcgrip\b/.test(t.className+"")) return;
@@ -7268,14 +7337,10 @@ function populateProcSus(){
   for(i=0;i<PROC.length;i++){ var tg=PROC[i].tags||[]; for(t2=0;t2<tg.length;t2++){ cnt[tg[t2]]=(cnt[tg[t2]]||0)+1; } }
   mdPopulate("procSus", cnt);
 }
-function procPass(r){
-  if(!passQ(r)) return false;
-  return mdPassAny("procSus", r.tags||[]);   // v0.17: row passes if ANY of its tags is ticked
-}
 function renderProc(){
   populateProcSus();
   if(PROC_TREE){ renderProcTree(); return; }
-  var rows=[]; for(var i=0;i<PROC.length;i++) if(procPass(PROC[i])) rows.push(PROC[i]);
+  var rows=filterRows(PROC, viewFilter("proc"));
   sortRows(rows,PCOLS,SORT.proc); drawTable(PCOLS,rows,SORT.proc,"proc"); profileEmptyMsg(PROC.length,"processes"); }
 /* collapsible parent/child tree. Roots = rows whose ppid isn't itself a listed process (or ppid 0).
    passQ (search / flagged-only) hides non-matching LEAVES but keeps ancestors of any match so the
@@ -7283,7 +7348,7 @@ function renderProc(){
 function renderProcTree(){
   if(profileEmptyMsg(PROC.length,"processes")) return;
   // which pids to show: a row passes if it matches passQ OR any descendant does
-  var show={}, i;
+  var show={}, i, procPass=viewFilter("proc");
   function anyMatch(pid, guard){ if(guard>200) return false; var r=PROCBYPID[pid];
     var self=r?procPass(r):false; var kids=PROCKIDS[pid]||[]; var kid=false;   // v0.16: suspicion filter applies in tree view too
     for(var k=0;k<kids.length;k++){ if(anyMatch(kids[k], guard+1)) kid=true; }
@@ -7348,13 +7413,7 @@ function renderNet(){
   try{ $("netChart").innerHTML=netChartHtml(); }catch(enc){}   // v1.5
   var pub=false; try{ pub=$("netPubOnly").checked; }catch(enp){}
   populateNetFilters();
-  var rows=[]; for(var i=0;i<NET.length;i++){ var r=NET[i];
-    if(!passQ(r)) continue;
-    // v0.13: "public IPs only" - rows whose remote end is a routable public address
-    if(pub && !(r.peerAddr && !ipIsLocal(r.peerAddr))) continue;
-    if(!mdPass("netLoc", netLocOf(r))) continue;    // v0.17: multiselect location filter
-    if(!mdPass("netType", netSvcOf(r))) continue;   // v0.17: multiselect service-type filter
-    rows.push(r); }
+  var rows=filterRows(NET, viewFilter("net"));
   sortRows(rows,NCOLS,SORT.net); drawTable(NCOLS,rows,SORT.net,"net");
   var fl2=[]; if(pub) fl2.push("public-remote"); if(mdSet("netLoc")) fl2.push("location: "+mdDesc("netLoc")); if(mdSet("netType")) fl2.push("type: "+mdDesc("netType"));
   if(fl2.length && NET.length) $("count").innerHTML+=" · "+esc(fl2.join(" · "))+" only";
@@ -7477,20 +7536,7 @@ function renderLogon(){
     return;
   }
   populateLogonFilters();
-  var hideLL=true; try{ hideLL=$("logfHideLastlog").checked; }catch(ehl){}
-  var frSel=mdSet("logfResult"), llHidden=0;
-  var rows=[]; for(var i=0;i<LOGON.length;i++){ var r=LOGON[i];
-    if(!passQ(r)) continue;
-    if(brute && !isBruteLogon(r)) continue;                 // v1.3: brute-force-only
-    if(!mdPass("logfUser", trimStr(r.user))) continue;      // v0.17 multiselects
-    if(!mdPass("logfSrc", logonSrcType(r))) continue;
-    if(!mdPass("logfResult", r.result)) continue;
-    // v0.15: lastlog rows are per-account STATE (shown on Users) - hidden here by default,
-    // unless the result filter explicitly includes last-login
-    if(hideLL && r.result==="last-login" && !(frSel && frSel["last-login"])){ llHidden++; continue; }
-    if((DFROM||DTO) && r.epoch){ if(!inDay(logonDay(r.epoch))) continue; }   // case window filters logons too
-    if(NBHONLY && !(r.epoch && isNbh(r.epoch))) continue;   // v1.6: non-business hours
-    rows.push(r); }
+  var lfl=viewFilter("logon"), rows=filterRows(LOGON, lfl), llHidden=lfl.lastlogHidden;
   sortRows(rows,LCOLS,SORT.logon); drawTable(LCOLS,rows,SORT.logon,"logon");
   if(NBHONLY && LOGON.length) $("count").innerHTML+=nbhNote();
   if(brute && LOGON.length) $("count").innerHTML+=' · <span class="tag sus">brute-force only</span> (failures + the eventual success from any IP with '+BRUTE_THRESH+'+ failures)';
@@ -7515,13 +7561,8 @@ var TCOLS=[
   {h:"UID", tip:"Owner uid", sk:function(r){return parseInt(r.uid,10)||0;}, cell:function(r){return '<td class="mono" style="text-align:center">'+esc(r.uid)+'</td>';}},
   {h:"Path", tip:"Full path on the collected host", sk:function(r){return lc(r.path);}, cell:function(r){return '<td class="mono" title="'+esc(r.path)+'">'+esc(trunc(r.path,150))+'</td>';}}
 ];
-function renderTime(){ var rows=[]; for(var i=0;i<TIMEL.length;i++){ var r=TIMEL[i];
-    if(!passQ(r)) continue;
-    // v0.11 pivot window: any timestamp inside ±15 min of the anchor keeps the row
-    if(PIVOT){ if(!((r.mtime>=PIVOT.from&&r.mtime<=PIVOT.to)||(r.ctime>=PIVOT.from&&r.ctime<=PIVOT.to)
-                  ||(r.crtime>=PIVOT.from&&r.crtime<=PIVOT.to)||(r.atime>=PIVOT.from&&r.atime<=PIVOT.to))) continue; }
-    if(NBHONLY && !nbhTimeRow(r)) continue;   // v1.6: non-business hours (any of the four times)
-    rows.push(r); }
+function renderTime(){ var rows=filterRows(TIMEL, viewFilter("time"));
+  TCOLS[1].h="mtime ("+tzLabel()+")"; TCOLS[2].h="ctime ("+tzLabel()+")";   // v1.13: the values follow the host-TZ toggle, so the heading must too
   sortRows(rows,TCOLS,SORT.time); drawTable(TCOLS,rows,SORT.time,"time");
   if(NBHONLY && TIMEL.length) $("count").innerHTML+=nbhNote();
   if(PIVOT && TIMEL.length) $("count").innerHTML+=' · <span class="tag sus">pivot ±15 min @ '+esc(fmtTime(PIVOT.center,true))+' '+esc(tzLabel())+'</span> <span class="lnk" onclick="clearPivot()">clear</span>';
@@ -7616,35 +7657,27 @@ var EVFROM=0, EVTO=0, EVQ="";
 /* v0.14: the "notable" event kinds (the Logs-tab notable-events set + boots/journal anomalies) */
 var NOTABLE_KINDS={ oom:1, promisc:1, usb:1, module:1, hosts:1, cron:1, units:1, boot:1, "journal-gap":1, attribution:1 };
 function populateEvKind(){ var ks={}, i; for(i=0;i<EVENTS.length;i++){ ks[EVENTS[i].kind]=(ks[EVENTS[i].kind]||0)+1; } mdPopulate("evKind", ks); }
-function renderEvents(){
-  populateEvKind();
-  var minSc=parseInt($("evMinScore").value,10)||0;
-  var toolOnly=false, notable=false, nbhE=false; try{ toolOnly=$("evToolOnly").checked; notable=$("evNotable").checked; nbhE=$("evNbh").checked; }catch(eht){}
-  var rows=[], i;
-  for(i=0;i<EVENTS.length;i++){ var e=EVENTS[i];
-    if(e.score<minSc) continue;
-    if(!mdPass("evKind", e.kind)) continue;   // v0.17 multiselect
-    if(notable && !NOTABLE_KINDS[e.kind]) continue; // v0.14: notable-events filter
-    if(toolOnly && !hasTag(e,"TOOLING")) continue;  // v1.4: TOOLING only - spot recently installed dual-use tools
-    if(nbhE && !(e.epoch && isNbh(e.epoch))) continue;  // v1.6: non-business hours
-    if(EVQ && e.blob.indexOf(EVQ)<0) continue;
-    if(EVFROM||EVTO){ var d=eventDay(e.epoch); if(EVFROM && d<EVFROM) continue; if(EVTO && d>EVTO) continue; }
-    rows.push(e);
-  }
-  var shown=rows.length>MAXROWS?MAXROWS:rows.length;
-  var html='<thead><tr><th title="Event time - click a cell to pivot the Timeline ±15 min">When ('+esc(tzLabel())+')</th>'
+var EVSHOWN=1000;
+function moreEvents(){ var sc=$("evScroll"), y=sc?sc.scrollTop:0; EVSHOWN+=DRAW_PAGE; renderEvents(true); if(sc) sc.scrollTop=y; }
+function renderEvents(more){
+  populateEvKind(); if(more!==true) EVSHOWN=DRAW_PAGE;
+  var nbhE=false; try{ nbhE=$("evNbh").checked; }catch(eht){}
+  var rows=filterRows(EVENTS, viewFilter("events")), i;
+  var cap=rows.length>MAXROWS?MAXROWS:rows.length, shown=Math.min(cap,EVSHOWN);
+  var H=['<thead><tr><th title="Event time - click a cell to pivot the Timeline ±15 min">When ('+esc(tzLabel())+')</th>'
     +'<th title="Event kind: logon / package / boot / journal-gap / web / audit / history / ...">Kind</th>'
     +'<th title="Suspicion score carried over from the source row">Score</th>'
     +'<th title="Event summary - hover for the full text">Event</th>'
-    +'<th title="Which parser/artifact produced this event">Source</th></tr></thead><tbody>';
-  if(!EVENTS.length) html+='<tr><td colspan="5" class="muted">No time-stamped events yet. Analyze a capture; on the Logs tab, "Load journal contents (WSL)" adds journal events.</td></tr>';
+    +'<th title="Which parser/artifact produced this event">Source</th></tr></thead><tbody>'];
+  if(!EVENTS.length) H.push('<tr><td colspan="5" class="muted">No time-stamped events yet. Analyze a capture; on the Logs tab, "Load journal contents (WSL)" adds journal events.</td></tr>');
   for(i=0;i<shown;i++){ var r=rows[i]; var rc=r.score>=5?"row-flag":(r.score>=3?"row-warn":"");
-    html+='<tr'+(rc?(' class="'+rc+'"'):'')+'><td class="mono lnk" data-ep="'+r.epoch+'" title="Click: pivot the Timeline tab to ±15 min around this event">'+esc(fmtTime(r.epoch,true))+'</td>'
+    H.push('<tr'+(rc?(' class="'+rc+'"'):'')+'><td class="mono lnk" data-ep="'+r.epoch+'" title="Click: pivot the Timeline tab to ±15 min around this event">'+esc(fmtTime(r.epoch,true))+'</td>'
       +'<td class="mono muted">'+esc(r.kind)+'</td>'
       +'<td class="mono"><span class="sc '+scClass(r.score)+'">'+r.score+'</span></td>'
       +'<td class="mono" title="'+esc(r.label)+'">'+esc(trunc(r.label,110))+'</td>'
-      +'<td class="mono muted">'+esc(r.src)+'</td></tr>'; }
-  html+='</tbody>'; $("evTbl").innerHTML=html;
+      +'<td class="mono muted">'+esc(r.src)+'</td></tr>'); }
+  if(shown<cap) H.push('<tr><td colspan="5" style="text-align:center"><span class="lnk" onclick="moreEvents()">Show '+nf(Math.min(DRAW_PAGE,cap-shown))+' more events ('+nf(cap-shown)+' not drawn yet)</span></td></tr>');
+  H.push('</tbody>'); $("evTbl").innerHTML=H.join("");
   $("evCount").innerHTML=nf(rows.length)+" event"+(rows.length===1?"":"s")+(shown<rows.length?(" (showing "+nf(shown)+")"+capWarnHtml(rows.length,MAXROWS)):"")
     +(nbhE?nbhNote():"")
     +(JOURNALX.loaded?"":' · <span class="lnk" onclick="loadJournalWsl()">load journal (WSL)</span> for more');
@@ -7702,9 +7735,14 @@ function renderIoc(){
 function detField(k,v){ return '<div><span class="kv">'+esc(k)+':</span> '+esc(v||"-")+'</div>'; }
 function openRowDetail(idx){
   var rows=window.__viewRows||[]; if(idx<0||idx>=rows.length) return;
-  var r=rows[idx]; DETREC=r; DETKIND=TAB;
+  showDetail(rows[idx], TAB);
+}
+/* v1.13: the record's kind is passed in - it used to be read from the open tab, so a process opened from
+   the Containers tab produced an empty pane */
+function showDetail(r, kind){
+  DETREC=r; DETKIND=kind;
   var h="";
-  if(TAB==="proc"){
+  if(kind==="proc"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(trunc(r.cmd,120))+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7729,7 +7767,7 @@ function openRowDetail(idx){
     h+='</div>';
     if(r.lsofNet && r.lsofNet.length){ h+='<div class="dl"><span class="kv">Open sockets (lsof):</span><br>'; for(var li=0;li<r.lsofNet.length && li<12;li++) h+=esc(r.lsofNet[li])+"<br>"; h+='</div>'; }
     if(r.lsofDel && r.lsofDel.length){ h+='<div class="dl"><span class="kv">Deleted files held open (lsof):</span><br>'; for(var di=0;di<r.lsofDel.length && di<10;di++) h+=esc(r.lsofDel[di])+"<br>"; h+='</div>'; }
-  } else if(TAB==="net"){
+  } else if(kind==="net"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.proto+" "+r.local+" → "+r.peer)+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7739,7 +7777,7 @@ function openRowDetail(idx){
     h+=detField("Remote", r.peer+(r.peerAddr&&!ipIsLocal(r.peerAddr)?"  (public)":""));
     h+=detField("Process", r.procName+(r.procPid?(" (pid "+r.procPid+")"):"")+(r.procRaw?("  "+r.procRaw):""));
     h+='</div>';
-  } else if(TAB==="time"){
+  } else if(kind==="time"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(trunc(r.path,120))+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7747,12 +7785,12 @@ function openRowDetail(idx){
     h+=detField("Mode", r.mode);
     h+=detField("Size", fmtSize(r.size)+" ("+nf(r.size)+" bytes)");
     h+=detField("UID / GID", r.uid);
-    h+=detField("mtime (UTC)", epochFull(r.mtime));
-    h+=detField("atime (UTC)", epochFull(r.atime));
-    h+=detField("ctime (UTC)", epochFull(r.ctime));
-    h+=detField("crtime (UTC)", epochFull(r.crtime));
+    h+=detField("mtime", epochFull(r.mtime));
+    h+=detField("atime", epochFull(r.atime));
+    h+=detField("ctime", epochFull(r.ctime));
+    h+=detField("crtime", epochFull(r.crtime));
     h+='</div>';
-  } else if(TAB==="logon" && r.kind==="logonip"){
+  } else if(kind==="logon" && r.kind==="logonip"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.ip)+'</b> '+tagsHtml(r)+geoTag(r.ip)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7763,7 +7801,7 @@ function openRowDetail(idx){
     h+=detField("Users tried ("+r.userN+")", r.userList);
     h+='</div>';
     if(r.last) h+='<div class="dl"><span class="lnk" onclick="pivotTimeline('+r.last+')">Open Timeline ±15 min around the last event from this IP</span></div>';
-  } else if(TAB==="logon"){
+  } else if(kind==="logon"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.result+" - "+r.user)+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7777,11 +7815,12 @@ function openRowDetail(idx){
     h+=detField("Source artifact", r.src+(r.also?("  (also in "+r.also+")"):""));
     h+='</div>';
     if(r.epoch) h+='<div class="dl"><span class="lnk" onclick="pivotTimeline('+r.epoch+')" title="What changed on disk around this logon?">Open Timeline ±15 min around this logon</span></div>';
-  } else if(TAB==="web"){
+  } else if(kind==="web"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.method+" "+trunc(r.uri,100))+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
     h+=detField("When ("+tzLabel()+")", r.epoch?fmtTime(r.epoch,true):"-");
+    if(r.vhost) h+=detField("Virtual host", r.vhost);
     h+=detField("Client IP", r.ip+(geoTip(r.ip)?("  ·  "+geoTip(r.ip)):""));
     h+=detField("Request", r.method+" "+r.uri);
     h+=detField("Status / bytes", r.status+" / "+r.bytes);
@@ -7790,13 +7829,13 @@ function openRowDetail(idx){
     h+=detField("Log file", r.src);
     h+='</div>';
     if(r.epoch) h+='<div class="dl"><span class="lnk" onclick="pivotTimeline('+r.epoch+')" title="What changed on disk around this request (web-shell plant)?">Open Timeline ±15 min around this request</span></div>';
-  } else if(TAB==="users" && r.kind==="group"){
+  } else if(kind==="users" && r.kind==="group"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.group)+' (gid '+esc(r.gid)+')</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
     h+=detField("Members ("+r.userN+")", r.users.join(", ")||"(none)");
     h+='</div>';
-  } else if(TAB==="users"){
+  } else if(kind==="users"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.user)+' (uid '+r.uid+')</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7809,7 +7848,7 @@ function openRowDetail(idx){
     h+=detField("Shell-history lines", nf(r.hist));
     h+=detField("Last login", r.lastEp?(fmtTime(r.lastEp,true)+" "+tzLabel()+(r.lastIp?(" from "+r.lastIp):"")):"(none recorded)");
     h+='</div>';
-  } else if(TAB==="actions"){
+  } else if(kind==="actions"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.user)+' <span class="muted">('+esc(r.shell)+')</span></b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7819,7 +7858,7 @@ function openRowDetail(idx){
     h+='</div>';
     h+='<div class="dl"><span class="kv">Command:</span><br><span class="mono" style="white-space:pre-wrap;word-break:break-all">'+esc(r.cmd)+'</span></div>';
     if(r.epoch) h+='<div class="dl"><span class="lnk" onclick="pivotTimeline('+r.epoch+')" title="What changed on disk around this command?">Open Timeline ±15 min around this command</span></div>';
-  } else if(TAB==="ssh"){
+  } else if(kind==="ssh"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.kind+" - "+r.scope)+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7839,7 +7878,7 @@ function openRowDetail(idx){
     h+='</div>';
     var sshp=sshRawPath(r);
     if(sshp) h+='<div class="dl"><span class="lnk" data-open="'+esc(sshp)+'" title="Open the containing folder in Explorer">open source file</span></div>';
-  } else if(TAB==="audit"){
+  } else if(kind==="audit"){
     h+='<div style="font-size:14px;margin-bottom:6px"><b>'+esc(r.typ+(r.user?(" - "+r.user):""))+'</b> '+tagsHtml(r)+'</div>';
     h+=reasonsBlock(r);
     h+='<div class="dl">';
@@ -7874,18 +7913,35 @@ function openPersistFile(idx){
 function closeDetail(){ DETREC=null; showEl("detailCard",false); $("detBody").innerHTML=""; }
 function copyDetail(){
   if(!DETREC){ setStatus("Nothing to copy","err"); return; }
-  var r=DETREC, out=[];
+  var r=DETREC, out=[], sc=" | score "+(r.score||0)+" | "+(r.tags||[]).join(",");
+  function at(ep){ return ep?(fmtTime(ep,true)+" "+tzLabel()):"-"; }
   if(DETKIND==="proc"){ out.push("PROCESS | score "+r.score+" | "+r.tags.join(","));
     out.push("pid "+r.pid+" ppid "+r.ppid+" user "+r.user+" started "+r.start);
     out.push("exe "+r.exe); if(r.sha1) out.push("sha1 "+r.sha1); out.push("cmd "+r.cmd); }
   else if(DETKIND==="net"){ out.push("CONNECTION | score "+r.score+" | "+r.tags.join(","));
     out.push(r.proto+" "+r.state+" "+r.local+" -> "+r.peer); out.push("process "+r.procName+" "+r.procRaw); }
-  else if(DETKIND==="time"){ out.push("TIMELINE | score "+r.score+" | "+r.tags.join(","));
+  else if(DETKIND==="time"){ out.push("TIMELINE"+sc);
     out.push(r.path); out.push("mode "+r.mode+" size "+r.size+" uid "+r.uid);
-    out.push("mtime "+epochFull(r.mtime)+" ctime "+epochFull(r.ctime)+" crtime "+epochFull(r.crtime)); }
-  else if(DETKIND==="logon"){ out.push("LOGON | score "+r.score+" | "+r.tags.join(","));
-    out.push(r.when+" (UTC) "+r.result+" "+r.user+" from "+(r.ip||"local")+" via "+r.method+" ["+r.src+"]"); }
-  for(var i=0;i<r.reasons.length;i++) out.push("  - "+r.reasons[i]);
+    out.push("mtime "+epochFull(r.mtime)+" atime "+epochFull(r.atime)+" ctime "+epochFull(r.ctime)+" crtime "+epochFull(r.crtime)); }
+  else if(DETKIND==="logon" && r.kind==="logonip"){ out.push("LOGONS BY SOURCE IP"+sc);
+    out.push(r.ip+(geoTip(r.ip)?(" ["+geoTip(r.ip)+"]"):"")+" | "+r.fails+" failed / "+r.okc+" successful"+(r.winN?" (success after brute-force volume)":""));
+    out.push("first "+at(r.first)+" last "+at(r.last)); out.push("users tried ("+r.userN+"): "+r.userList); }
+  else if(DETKIND==="logon"){ out.push("LOGON"+sc);
+    out.push((r.epoch?at(r.epoch):((r.when||"no time recorded")+" (as logged)"))+" "+r.result+" "+r.user+" from "+(r.ip||"local")+" via "+r.method+" ["+r.src+"]");
+    if(r.cmd) out.push("cmd "+r.cmd); if(r.line) out.push("tty / key "+r.line); }
+  else if(DETKIND==="web"){ out.push("WEB REQUEST"+sc);
+    out.push(at(r.epoch)+" "+r.ip+" \""+r.method+" "+r.uri+"\" "+r.status+" "+r.bytes+" ["+r.src+"]"+(r.vhost?(" vhost "+r.vhost):""));
+    if(r.ref && r.ref!=="-") out.push("referer "+r.ref); out.push("user-agent "+r.ua); }
+  else if(DETKIND==="users" && r.kind==="group"){ out.push("GROUP"+sc); out.push(r.group+" (gid "+r.gid+") members: "+(r.users.join(", ")||"(none)")); }
+  else if(DETKIND==="users"){ out.push("ACCOUNT"+sc); out.push(r.user+" uid "+r.uid+" shell "+r.shell+" home "+r.home);
+    out.push("groups "+(r.groups.join(", ")||"-")+" | password "+(r.locked===null?"unknown (shadow not collected)":(r.locked?"locked":(r.hasPw?"set":"EMPTY")))+" | authorized_keys "+r.keys);
+    out.push("last login "+(r.lastEp?(at(r.lastEp)+(r.lastIp?(" from "+r.lastIp):"")):"none recorded")); }
+  else if(DETKIND==="audit"){ out.push("AUDIT RECORD"+sc); out.push(at(r.epoch)+" "+r.typ+" user "+(r.user||"-")+(r.ip?(" from "+r.ip):"")+(r.res?(" result "+r.res):"")+" [event "+r.id+"]"); out.push(r.detail); }
+  else if(DETKIND==="actions"){ out.push("SHELL COMMAND"+sc); out.push((r.epoch?at(r.epoch):"no timestamp in history")+" "+r.user+" ("+r.shell+")"); out.push(r.cmd); }
+  else if(DETKIND==="ssh"){ out.push("SSH KEY"+sc); out.push(r.kind+" | "+r.scope+" | "+r.algo+(r.comment?(" | "+r.comment):"")+" | "+r.file);
+    if(r.id) out.push("key id "+r.id); if(r.forced) out.push("forced command "+r.forced); if(r.options) out.push("options "+r.options);
+    if(r.priv) out.push("passphrase "+(r.nullpass===true?"NONE":(r.encrypted===true?"encrypted":"unknown"))); }
+  var rs=r.reasons||[]; for(var i=0;i<rs.length;i++) out.push("  - "+rs[i]);
   try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied to clipboard","ok"); }
   catch(e){ setStatus("Copy failed: "+e.message,"err"); }
 }
@@ -7970,9 +8026,9 @@ function exportView(){
   if(TAB==="logon" && LOGON_BYIP){ head=["SourceIP","Geo","ASN","FirstSeen_"+tzLabel(),"LastSeen_"+tzLabel(),"Failures","Successes","UsersTried","UserList","Score","Tags"]; lines=[head.join(",")];
     for(var bi=0;bi<rows.length;bi++){ var br=rows[bi]; var bg=GEO[br.ip]||{};
       lines.push([cq(br.ip),cq(bg.country||""),cq(bg.asn||""),cq(br.first?fmtTime(br.first,true):""),cq(br.last?fmtTime(br.last,true):""),cq(br.fails),cq(br.okc),cq(br.userN),cq(br.userList),cq(br.score),cq(br.tags.join(";"))].join(",")); } }
-  else if(TAB==="web"){ head=["Score","Tags","When_"+tzLabel(),"ClientIP","Geo","ASN","Method","Status","Bytes","URI","Referer","UserAgent","Log"]; lines=[head.join(",")];
+  else if(TAB==="web"){ head=["Score","Tags","When_"+tzLabel(),"ClientIP","Geo","ASN","Method","Status","Bytes","URI","Referer","UserAgent","Log","VHost"]; lines=[head.join(",")];
     for(var wi=0;wi<rows.length;wi++){ var wr=rows[wi]; var wg=GEO[wr.ip]||{};
-      lines.push([cq(wr.score),cq(wr.tags.join(";")),cq(wr.epoch?fmtTime(wr.epoch,true):""),cq(wr.ip),cq(wg.country||""),cq(wg.asn||""),cq(wr.method),cq(wr.status),cq(wr.bytes),cq(wr.uri),cq(wr.ref),cq(wr.ua),cq(wr.src)].join(",")); } }
+      lines.push([cq(wr.score),cq(wr.tags.join(";")),cq(wr.epoch?fmtTime(wr.epoch,true):""),cq(wr.ip),cq(wg.country||""),cq(wg.asn||""),cq(wr.method),cq(wr.status),cq(wr.bytes),cq(wr.uri),cq(wr.ref),cq(wr.ua),cq(wr.src),cq(wr.vhost||"")].join(",")); } }
   else if(TAB==="users" && USERS_BYGRP){ head=["Group","GID","Members","Users"]; lines=[head.join(",")];
     for(var gi2=0;gi2<rows.length;gi2++){ var gr2=rows[gi2];
       lines.push([cq(gr2.group),cq(gr2.gid),cq(gr2.userN),cq(gr2.users.join("; "))].join(",")); } }
@@ -7994,7 +8050,7 @@ function exportView(){
     for(i=0;i<rows.length;i++){ r=rows[i]; lines.push([cq(r.score),cq(r.tags.join(";")),cq(r.proto),cq(r.state),cq(r.local),cq(r.peer),cq(r.procName),cq(r.procPid)].join(",")); } }
   else if(TAB==="logon"){ head=["Score","Tags","When_"+tzLabel(),"Result","User","Source","Method","Command","SourceArtifact"]; lines=[head.join(",")];
     for(i=0;i<rows.length;i++){ r=rows[i]; lines.push([cq(r.score),cq(r.tags.join(";")),cq(logonWhenCell(r)),cq(r.result),cq(r.user),cq(r.ip),cq(r.method),cq(r.cmd),cq(r.src)].join(",")); } }
-  else if(TAB==="time"){ head=["Score","Tags","mtime_UTC","atime_UTC","ctime_UTC","crtime_UTC","Size","Mode","UID","Path"]; lines=[head.join(",")];
+  else if(TAB==="time"){ var tzl=tzLabel(); head=["Score","Tags","mtime_"+tzl,"atime_"+tzl,"ctime_"+tzl,"crtime_"+tzl,"Size","Mode","UID","Path"]; lines=[head.join(",")];
     for(i=0;i<rows.length;i++){ r=rows[i]; lines.push([cq(r.score),cq(r.tags.join(";")),cq(epochFull(r.mtime)),cq(epochFull(r.atime)),cq(epochFull(r.ctime)),cq(epochFull(r.crtime)),cq(r.size),cq(r.mode),cq(r.uid),cq(r.path)].join(",")); } }
   else if(TAB==="ioc"){ head=["File","Line","IOC","Excerpt"]; lines=[head.join(",")];
     for(i=0;i<rows.length;i++){ r=rows[i]; lines.push([cq(r.file),cq(r.line),cq(r.ioc),cq(r.excerpt)].join(",")); } }
@@ -8274,7 +8330,12 @@ function activeFilterDesc(){
   try{ if($("evNbh").checked) f.push("events: non-business hours only"); }catch(en9){}
   if(EVQ) f.push('events search "'+EVQ+'"');
   if(EVFROM||EVTO) f.push("events window");
-  if(PIVOT) f.push("timeline pivot ±15 min @ "+fmtTime(PIVOT.center,true));
+  if(PIVOT) f.push("timeline pivot ±15 min @ "+fmtTime(PIVOT.center,true)+" "+tzLabel());
+  try{ if($("usersEnabledOnly").checked) f.push("enabled accounts only"); }catch(eu9){}
+  try{ if($("pkgSusOnly").checked) f.push("packages: suspicious only"); if($("pkgUserReqOnly").checked) f.push("packages: user-requested only"); }catch(ep9){}
+  if(mdSet("pkgAct")) f.push("package action in ["+mdDesc("pkgAct")+"]");
+  // on by default, so it never triggers the full-or-filtered question by itself
+  try{ if(f.length && $("logfHideLastlog").checked) f.push("lastlog rows hidden (Logons)"); }catch(ell){}
   return f;
 }
 function generateReport(){
@@ -8287,51 +8348,12 @@ function generateReport(){
         +"\n\nOK      = FILTERED report (only rows matching the current filters)\nCancel = FULL report (everything parsed)");
     }
     setStatus("Generating "+(useFilters?"FILTERED":"full")+" HTML report…","muted");
-    function F(arr){ if(!useFilters) return arr; var a=[],i9; for(i9=0;i9<arr.length;i9++){ if(passQ(arr[i9])) a.push(arr[i9]); } return a; }
-    var _P=F(PROC), _T=F(TIMEL), _W=F(WEBLOG), _A=F(AUDITX), _PF=F(PERSFIND), _K=F(PKGS), _C=F(CONTAINERS), _LA=F(LATERAL), _E=EVENTS, _N=F(NET), _L=F(LOGON), _U=F(USERS), _AC=F(ACTIONS);
-    if(useFilters){
-      var b1=[],i7,r7;
-      var pub=false; try{ pub=$("netPubOnly").checked; }catch(en2){}
-      if(pub||mdSet("netLoc")||mdSet("netType")){ for(i7=0;i7<_N.length;i7++){ r7=_N[i7];
-        if(pub && !(r7.peerAddr && !ipIsLocal(r7.peerAddr))) continue;
-        if(!mdPass("netLoc", netLocOf(r7))) continue;
-        if(!mdPass("netType", netSvcOf(r7))) continue; b1.push(r7); } _N=b1; }
-      if(mdSet("procSus")){ b1=[]; for(i7=0;i7<_P.length;i7++){ if(mdPassAny("procSus",_P[i7].tags||[])) b1.push(_P[i7]); } _P=b1; }
-      if(SCOREMIN>0){ var scf=function(a){ var o=[],z; for(z=0;z<a.length;z++){ if((a[z].score||0)>=SCOREMIN) o.push(a[z]); } return o; };
-        _P=scf(_P); _N=scf(_N); _T=scf(_T); _W=scf(_W); _AC=scf(_AC); }
-      if(mdSet("actUser")||(DFROM||DTO)){ b1=[]; for(i7=0;i7<_AC.length;i7++){ var ar7=_AC[i7];
-        if(!mdPass("actUser", ar7.user)) continue;
-        if((DFROM||DTO) && ar7.epoch && !inDay(logonDay(ar7.epoch))) continue; b1.push(ar7); } _AC=b1; }
-      b1=[]; for(i7=0;i7<_L.length;i7++){ r7=_L[i7];
-        if(!mdPass("logfUser", trimStr(r7.user))) continue;
-        if(!mdPass("logfSrc", logonSrcType(r7))) continue;
-        if(!mdPass("logfResult", r7.result)) continue;
-        if((DFROM||DTO) && r7.epoch && !inDay(logonDay(r7.epoch))) continue;
-        b1.push(r7); } _L=b1;
-      var us2=usersSelSet();
-      if(us2){ b1=[]; for(i7=0;i7<_U.length;i7++){ if(us2[_U[i7].user]) b1.push(_U[i7]); } _U=b1; }
-      if(PIVOT){ b1=[]; for(i7=0;i7<_T.length;i7++){ r7=_T[i7];
-        if((r7.mtime>=PIVOT.from&&r7.mtime<=PIVOT.to)||(r7.ctime>=PIVOT.from&&r7.ctime<=PIVOT.to)
-         ||(r7.crtime>=PIVOT.from&&r7.crtime<=PIVOT.to)||(r7.atime>=PIVOT.from&&r7.atime<=PIVOT.to)) b1.push(r7); } _T=b1; }
-      // v1.6: non-business-hours filter, applied only to the datasets whose tabs carry it
-      if(NBHONLY){
-        b1=[]; for(i7=0;i7<_L.length;i7++){ if(_L[i7].epoch && isNbh(_L[i7].epoch)) b1.push(_L[i7]); } _L=b1;
-        b1=[]; for(i7=0;i7<_AC.length;i7++){ if(_AC[i7].epoch && isNbh(_AC[i7].epoch)) b1.push(_AC[i7]); } _AC=b1;
-        b1=[]; for(i7=0;i7<_W.length;i7++){ if(_W[i7].epoch && isNbh(_W[i7].epoch)) b1.push(_W[i7]); } _W=b1;
-        b1=[]; for(i7=0;i7<_T.length;i7++){ if(nbhTimeRow(_T[i7])) b1.push(_T[i7]); } _T=b1; }
-      var mS=0,noT=false,toO=false,nbhE7=false; try{ mS=parseInt($("evMinScore").value,10)||0; noT=$("evNotable").checked; toO=$("evToolOnly").checked; nbhE7=$("evNbh").checked; }catch(ee2){}
-      b1=[]; for(i7=0;i7<EVENTS.length;i7++){ var e7=EVENTS[i7];
-        if(e7.score<mS) continue;
-        if(!mdPass("evKind", e7.kind)) continue;
-        if(noT && !NOTABLE_KINDS[e7.kind]) continue;
-        if(toO && !hasTag(e7,"TOOLING")) continue;   // v1.6 fix: was `hiT` (undefined leftover of the old hide-TOOLING filter) - threw and killed the filtered report
-        if(nbhE7 && !(e7.epoch && isNbh(e7.epoch))) continue;   // v1.6: non-business hours
-        if(EVQ && e7.blob.indexOf(EVQ)<0) continue;
-        if(EVFROM||EVTO){ var d7=eventDay(e7.epoch); if(EVFROM&&d7<EVFROM) continue; if(EVTO&&d7>EVTO) continue; }
-        b1.push(e7); } _E=b1;
-      if((DFROM||DTO)){ b1=[]; for(i7=0;i7<_W.length;i7++){ if(!_W[i7].epoch || inDay(logonDay(_W[i7].epoch))) b1.push(_W[i7]); } _W=b1;
-        b1=[]; for(i7=0;i7<_A.length;i7++){ if(!_A[i7].epoch || inDay(logonDay(_A[i7].epoch))) b1.push(_A[i7]); } _A=b1; }
-    }
+    // v1.13: the same per-dataset filters the tables use, so the header and the rows cannot disagree
+    function F(arr, tab){ return useFilters?filterRows(arr, viewFilter(tab)):arr; }
+    function FQ(arr, tab){ return useFilters?filterRows(arr, function(r){ return passQ(r,tab); }):arr; }   // datasets with no filter controls of their own on screen
+    var _P=F(PROC,"proc"), _N=F(NET,"net"), _L=F(LOGON,"logon"), _U=F(USERS,"users"), _T=F(TIMEL,"time"), _W=F(WEBLOG,"web"), _A=F(AUDITX,"audit"),
+        _AC=F(ACTIONS,"actions"), _E=F(EVENTS,"events"), _S=F(SSHKEYS,"ssh"), _PF=F(FQ(PERSFIND,"persist"),"persist"), _K=F(FQ(PKGS,"pkg"),"pkg"),
+        _C=FQ(CONTAINERS,"ctr"), _LA=FQ(LATERAL,"lateral");
     var host=META.host||sanitHost($("hostName").value)||"host";
     var S=[], NAV=[];
     function section(id, title, html){ NAV.push('<a href="#sec-'+id+'">'+esc(title)+'</a>');
@@ -8378,7 +8400,7 @@ function generateReport(){
     if(_LA.length) ov.push('<h3>Lateral movement evidence</h3>'+repTable(["Evidence","User","Destination","Detail"],
       repRows(_LA, 200, function(r){ return {cls:repCls(r.score)||(r.corrob?"warn":""), cells:[r.kind+(r.corrob?" CORROB":""), r.user, r.dest+(geoTip(r.dest)?(" ["+geoTip(r.dest)+"]"):""), r.evidence]}; }, true)));
     if(BOOTS.length) ov.push('<h3>Boot history (journalctl --list-boots)</h3>'+repTable(["Idx","Boot ID","First entry","Last entry"],
-      repRows(BOOTS, 60, function(r){ return {cls:"", cells:[r.idx, r.id.substring(0,12)+"…", r.first, r.last]}; })));
+      repRows(BOOTS, 60, function(r){ return {cls:"", cells:[r.idx, r.id.substring(0,12)+"…", r.firstEp?fmtTime(r.firstEp,true):r.first, r.lastEp?fmtTime(r.lastEp,true):r.last]}; })));
     section("overview","Overview", ov.join(""));
     // --- Security assessment (v1.6) ---
     var SECF=securityFindings();
@@ -8417,20 +8439,20 @@ function generateReport(){
       repRows(_U, 300, function(r){ return {cls:repCls(r.score), cells:[repScore(r), r.uid, r.user, r.shell, r.groups.join(", "), (r.locked===null?"-":(r.locked?"locked":(r.hasPw?"set":"EMPTY"))), r.keys||"-", r.hist||"-", r.lastEp?(fmtTime(r.lastEp,false)+(r.lastIp?(" "+r.lastIp):"")):"-"]}; })));
     // --- SSH keys ---
     section("sshkeys","SSH keys", repTable(["Score","Kind","Scope","Algorithm","Comment","Key id","Access / passphrase","File"],
-      repRows(F(SSHKEYS), 300, function(r){ var acc=r.priv?(r.nullpass===true?"NO passphrase":(r.encrypted===true?"encrypted":"unknown")):(r.kind==="authorized_keys"?((r.restricted?"restricted":"unrestricted")+(r.forced?(" · forced: "+trunc(r.forced,60)):"")):"-");
+      repRows(_S, 300, function(r){ var acc=r.priv?(r.nullpass===true?"NO passphrase":(r.encrypted===true?"encrypted":"unknown")):(r.kind==="authorized_keys"?((r.restricted?"restricted":"unrestricted")+(r.forced?(" · forced: "+trunc(r.forced,60)):"")):"-");
         return {cls:repCls(r.score), cells:[repScore(r), r.kind, r.scope, r.algo, r.comment, r.id, acc, r.file]}; }, true),
       "authorized_keys entries are inbound access; identity keys are per-user; host keys are the server's /etc/ssh identity."));
     // --- Persistence ---
     var pe2=[];
     pe2.push(repTable(["Score","When","Source","Kind","Command line"],
-      repRows((function(){ var a=[]; for(var i4=0;i4<_PF.length;i4++){ if(_PF[i4].score>=1) a.push(_PF[i4]); } return a; })(), REPORT_ROWCAP,
+      repRows((function(){ var a=[]; for(var i4=0;i4<_PF.length;i4++){ if(_PF[i4].score>=1||useFilters) a.push(_PF[i4]); } return a; })(), REPORT_ROWCAP,
         function(r){ return {cls:repCls(r.score), cells:[repScore(r), r.epoch?fmtTime(r.epoch,true):"-", r.src, r.detail, trunc(r.cmd,160)]}; }, true),
-      "Scored persistence command lines (benign score-0 lines are omitted)."));
+      useFilters?"Persistence command lines matching the active filters.":"Scored persistence command lines (benign score-0 lines are omitted)."));
     pe2.push('<h3>Persistence &amp; config inventory</h3>'+repTable(["Artifact","Present","Size / files","Path"],
       repRows(PERSIST, 100, function(r){ return {cls:(r.ioc?"flag":""), cells:[r.label, r.present?(r.ioc?"present, IOC":"present"):"absent", r.present?((r.dir||r.userfile)?(nf(r.count)+" file(s)"):fmtSize(r.size)):"-", r.rel]}; })));
     section("persistence","Persistence", pe2.join(""));
     // --- Timeline ---
-    section("timeline","Timeline", repTable(["Score","mtime (UTC)","ctime (UTC)","Size","Mode","UID","Path"],
+    section("timeline","Timeline", repTable(["Score","mtime ("+tzLabel()+")","ctime ("+tzLabel()+")","Size","Mode","UID","Path"],
       repRows((function(){ var a=[]; for(var i5=0;i5<_T.length;i5++){ if(_T[i5].score>=1||(useFilters&&PIVOT)) a.push(_T[i5]); } return a; })(), REPORT_ROWCAP,
         function(r){ return {cls:repCls(r.score), cells:[repScore(r), epochShort(r.mtime), epochShort(r.ctime), fmtSize(r.size), r.mode, r.uid, trunc(r.path,180)]}; }, true),
       (useFilters&&PIVOT)?("Pivot window rows ("+nf(_T.length)+" in ±15 min)."):("Scored bodyfile rows only ("+nf(TIMEL.length)+" rows loaded in-app"+(TIMECAP.total>TIMECAP.shown?(" of "+nf(TIMECAP.total)+" total - parse cap"):"")+").")));
@@ -8456,7 +8478,7 @@ function generateReport(){
           {cls:(AC2.statusOn?"warn":""), cells:["mod_status", AC2.statusOn?"enabled":"not enabled"]},
           {cls:"", cells:["Modules", nf(AC2.modules.length)+" enabled: "+trunc(AC2.modules.join(", "),200)]}
         ], total:11, shown:11},
-        "Scored CIS-style checks for this configuration are in the Security assessment section.")); }
+        (AC2.incomplete?"INCOMPLETE: the *-enabled links could not be resolved, so values shown as unset, off or not enabled may be wrong. ":"")+"Scored CIS-style checks for this configuration are in the Security assessment section.")); }
     wb.push('<h3>Access logs</h3>'+repTable(["Score","When","Client IP","Geo/ASN","Method","Status","URI","User-Agent"],
       repRows(_W, REPORT_ROWCAP, function(r){ return {cls:repCls(r.score), cells:[repScore(r), r.epoch?fmtTime(r.epoch,true):"-", r.ip, geoTip(r.ip), r.method, r.status, trunc(r.uri,140), trunc(r.ua,60)]}; }, true),
       WEBCAP.total?("Parsed "+nf(WEBCAP.total)+" request lines"+(WEBCAP.total>WEBCAP.shown?(", "+nf(WEBCAP.shown)+" stored (cap)"):"")+"."):""));
@@ -8471,7 +8493,7 @@ function generateReport(){
     // --- Apps (v1.9: containers moved to their own report section) ---
     var ap=[];
     ap.push('<h3>Recent package activity</h3>'+repTable(["When","Action","Package","Requested by"],
-      repRows(_K, 5000, function(r){ return {cls:(r.susp?"warn":""), cells:[r.when, r.action, r.pkg+(r.susp?(" [SUS: "+r.susp+"]"):""), (pkgUserRequested(r)?"[USER-REQ] ":"")+(r.by||"-")]}; })));
+      repRows(_K, 5000, function(r){ return {cls:(r.susp?"warn":""), cells:[pkgEpoch(r)?fmtTime(pkgEpoch(r),true):r.when, r.action, r.pkg+(r.susp?(" [SUS: "+r.susp+"]"):""), (pkgUserRequested(r)?"[USER-REQ] ":"")+(r.by||"-")]}; })));
     section("apps","Apps", ap.join(""));
     // --- Containers (v1.9) ---
     var cs=[];
@@ -8733,7 +8755,7 @@ function init(){
     // process-tree (v0.7): fold toggle + open detail by pid
     var fold=attrUp(t,"data-fold"); if(fold){ PTREE_COLLAPSED[fold]=!PTREE_COLLAPSED[fold]; renderProcTree(); return; }
     var pep=attrUp(t,"data-ep"); if(pep){ pivotTimeline(pep); return; }   // v0.11: Events When-cell pivot
-    var tpid=attrUp(t,"data-pid"); if(tpid){ var pr=PROCBYPID[tpid]; if(pr){ window.__viewRows=[pr]; openRowDetail(0); } return; }
+    var tpid=attrUp(t,"data-pid"); if(tpid){ var pr=PROCBYPID[tpid]; if(pr){ if(TAB!=="proc") setTab("proc"); showDetail(pr,"proc"); try{ $("detailCard").scrollIntoView(false); }catch(esv){} } return; }
     // v1.9: Containers tab - row select + "find in Timeline" style query jumps
     var ctri=attrUp(t,"data-ctr"); if(ctri!=null&&ctri!==""){ CTR_SEL=(CTR_SEL===parseInt(ctri,10))?-1:parseInt(ctri,10); renderCtrTab(); return; }
     var qtab=attrUp(t,"data-qtab"); if(qtab){ var qv=attrUp(t,"data-q")||""; QUERY=lc(qv); try{ $("q").value=qv; }catch(eq9){} setTab(qtab); return; }
@@ -9391,13 +9413,13 @@ u7MMA7KbwKlEigaV4k7/saj6H/pM411veWEhbMJWAXAyucLQ6XQMMuAYbBoYZJjIFMnpEb/ILoYMB25W
     </ul>
     <h3>Scoring (suspicious = score ≥ 3)</h3>
     <ul>
-      <li><b>Processes</b> - IOC/keyword or SHA1 hit (+3), exe under /tmp·/var/tmp·/dev/shm·/run/user (+2), hidden path component (+1), interactive/decoder shell one-liner (+2), kernel-thread masquerade (+2), running binary <b>deleted from disk</b> (+3), PID <b>hidden from ps</b> (+3). v0.5 (from <code>top -b -n1</code> + per-pid /proc): <b>%CPU/%MEM column</b>, process seen <b>only in top</b> (+1; +3 when a service account runs an interpreter), sustained ≥50% CPU (+1/+2 miner tell), <b>LD_PRELOAD</b> in environ (+3), HISTFILE disabled (+2), <b>unrecognized memfd</b> fileless descriptor (+3 - desktop-runtime memfds excluded), deleted-file descriptors (+2, cache noise excluded), deleted mapped .so (+1, upgrade-under-running-process caveat stated), comm-vs-cmdline mismatch (+1 informational).</li>
+      <li><b>Processes</b> - IOC/keyword or SHA1 hit (+3), exe under /tmp·/var/tmp·/dev/shm·/run/user (+2), hidden path component (+1), interactive/decoder shell one-liner (+2), kernel-thread masquerade (+3), running binary <b>deleted from disk</b> (+3), PID <b>hidden from ps</b> (+3). v0.5 (from <code>top -b -n1</code> + per-pid /proc): <b>%CPU/%MEM column</b>, process seen <b>only in top</b> (+1; +3 when a service account runs an interpreter), sustained ≥50% CPU (+1/+2 miner tell), <b>LD_PRELOAD</b> in environ (+3), HISTFILE disabled (+2), <b>unrecognized memfd</b> fileless descriptor (+3 - desktop-runtime memfds excluded), deleted-file descriptors (+2, cache noise excluded), deleted mapped .so (+1, upgrade-under-running-process caveat stated), comm-vs-cmdline mismatch (+1 informational).</li>
       <li><b>Network</b> - IOC hit (+3), ESTABLISHED to a public IP (+2), LISTEN on a non-standard high port (+1), owning process itself flagged (+2). v0.5: /proc/net/tcp|udp are hex-decoded and cross-checked against ss - a LISTEN socket <b>missing from ss</b> is flagged (+3, rootkit tell), and socket <b>ownership is recovered</b> (uid -&gt; passwd, fd-inode -&gt; pid) on non-root captures where ss shows no process column.</li>
       <li><b>Logons</b> (auth.log/secure - <b>ISO-8601 and classic syslog timestamps</b> - plus wtmp/btmp/lastlog binaries decoded directly, and last/lastb text). Events: SSH accepted/failed, <b>sudo</b>, <b>pkexec</b> (polkit privesc), <b>pam sessions</b> (root-cron noise suppressed), <b>account changes</b> (useradd/passwd), su, and per-account <b>lastlog</b>. Scores: IOC (+3), public-IP source (+2), failed auth (+1), ≥5 failures from one IP i.e. brute/spray (+2), accepted-after-brute (+3), root from public IP (+1), <b>service account with an interactive login</b> (+3), <b>new account with a login shell</b> (+4), privesc running a temp/shell/hidden command (+2), account change (+2).</li>
       <li><b>Timeline</b> - IOC path hit (+3), executable under a temp path (+1), hidden component (+1), setuid/setgid (+1).</li>
       <li><b>Actions</b> (v1.6) - every history line is scored across the attacker playbook. Hostile-on-their-own (3+): reverse-shell/decoder one-liners (nc, socat, sh -i, base64 -d, python -c, /dev/tcp), /etc/shadow access, scanners (nmap, masscan, ...), offensive tools (hydra, sqlmap, linpeas, chisel, ...), account manipulation (useradd/usermod/visudo), authorized_keys appends, web-root script drops, anti-forensics (history -c, shred, log wipes, timestomp), setuid chmod. Breadcrumbs (1-2) that stack into red rows when chained: recon (whoami, id, uname, ps, netstat, ip a), /etc/passwd &amp; sudoers &amp; SSH-key reads, URL fetches (+1 more for raw-IP/explicit-port or script payloads), chmod +x, sudo -l / SUID hunting, remote copy (scp/rsync), outbound ssh, tcpdump, kernel modules, cron/rc-file edits, dual-use tool installs, temp-path references. Hover any tag for the exact reasons.</li>
       <li><b>Persistence &amp; system findings</b> (Overview) - command lines pulled from cron / systemd <code>ExecStart=</code> / authorized_keys forced-commands / rc.local, scored with the process heuristics (IOC, temp path, shell one-liner, pipe-to-shell, URL fetch); a non-empty <code>ld.so.preload</code> is flagged (+3). v0.5 adds: <b>systemd timers</b> (list-timers), <b>account findings</b> (extra UID-0 +3, service account with a shell +2, docker-group members +1), <b>suid/getcap/world-writable/hidden-file sweeps</b> (+2, stock-system entries whitelisted), UAC's <b>null-passphrase SSH private keys</b> (+2), and <b>shell-history</b> one-liners incl. anti-forensics (history -c / shred, +2). v1.7 adds the <b>RAT/C2 sweeps</b> (system profile.d / SSH-login rc &amp; sshrc / periodic-cron dirs / network-event hooks / module-autoload / udev RUN / binfmt / init.d / at jobs) and a <b>C2 tradecraft lens</b> on every command line: reverse-shell &amp; backpipe patterns (<b>REVSHELL</b>/<b>BACKPIPE</b> +3), encoded loaders (<b>ENC-LOADER</b> +2), a known-implant/C2 name watchlist (<b>IMPLANT</b> +3), and hardcoded public callback IPs (<b>C2-ADDR</b> +2, geo-tagged).</li>
-      <li><b>IOC hits</b> - a tree-wide line sweep of every texty file &lt; 5 MB against your IOC list (also written to <code>ioc_hits.csv</code>), <em>plus</em> SHA1-shaped IOC terms matched against <code>hash_executables</code> to catch <b>dormant</b> on-disk implants that aren't running.</li>
+      <li><b>IOC hits</b> - a tree-wide line sweep of every text file up to 256 MB (inflated .gz logs included; anything skipped is named in the log) against your IOC list (also written to <code>ioc_hits.csv</code>), <em>plus</em> SHA1-shaped IOC terms matched against <code>hash_executables</code> to catch <b>dormant</b> on-disk implants that aren't running.</li>
     </ul>
     <h3>Also parsed</h3>
     <ul>
